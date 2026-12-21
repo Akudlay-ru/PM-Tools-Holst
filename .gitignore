@@ -1,0 +1,16 @@
+/dist/
+/build/
+/.idea/
+/.gradle/
+/local.properties
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.dpapi
+*.pem
+*.key
+*.pyc
+__pycache__/
+.env*
