@@ -47,6 +47,24 @@ public class NavigationTest {
         catalog.put(0, "Работа", link);
         expect(accept(catalog, link) == 0 && catalog.items.size()==1 && catalog.current().name.equals("Работа"));
         expect(accept(catalog, "https://app.holst.so/board/next") == 1);
+        expect(restore(new Boards(), "") == -1);
+        expect(restore(catalog, "") == 1);
+        expect(viewedBoard(link).equals("https://app.holst.so/board/demo"));
+        expect(restore(catalog, "https://app.holst.so/share/b/demo") == 0);
+        expect(catalog.items.size() == 2 && catalog.items.get(0).url.equals(link));
+        for (String page : new String[]{null, "https://app.holst.so/login", "https://app.holst.so/",
+                "https://app.holst.so/invite/demo", "https://example.org/board/demo"})
+            expect(viewedBoard(page).isEmpty());
+        catalog.selected = -1;
+        expect(restore(catalog, "") == 0);
+        expect(restore(catalog, "https://app.holst.so/board/next") == 1);
+        String visited = "https://app.holst.so/board/third";
+        expect(restore(catalog, visited + "?x=42#view") == 2);
+        expect(catalog.current().url.equals(visited));
+        expect(restore(catalog, visited) == 2 && catalog.items.size() == 3);
+        Boards other = new Boards();
+        other.put(-1, "Site", "https://example.org");
+        expect(restore(other, "") == -1);
         System.out.println("Passed " + checks + " navigation checks");
     }
 }

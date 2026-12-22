@@ -38,6 +38,29 @@ final class Navigation {
         return Boards.normalize(text);
     }
 
+    // Only keep the board path. Workspace, login and invite pages are transient.
+    static String viewedBoard(String location) {
+        String url = incoming(location, false);
+        if (url.isEmpty() || !Boards.sameBoard(url, url)) return "";
+        return "https://app.holst.so" + URI.create(url).getRawPath();
+    }
+
+    static int restore(Boards boards, String saved) {
+        String last = viewedBoard(saved);
+        Boards.Item current = boards.current();
+        if (!last.isEmpty()) {
+            if (current != null && Boards.sameBoard(current.url, last)) return boards.selected;
+            for (int i = 0; i < boards.items.size(); i++)
+                if (Boards.sameBoard(boards.items.get(i).url, last)) return i;
+            // A board reached through the website has no tab yet.
+            return accept(boards, last);
+        }
+        if (current != null && !viewedBoard(current.url).isEmpty()) return boards.selected;
+        for (int i = 0; i < boards.items.size(); i++)
+            if (!viewedBoard(boards.items.get(i).url).isEmpty()) return i;
+        return -1;
+    }
+
     static int accept(Boards boards, String url) {
         for (int i = 0; i < boards.items.size(); i++)
             if (boards.items.get(i).url.equals(url)) return i;

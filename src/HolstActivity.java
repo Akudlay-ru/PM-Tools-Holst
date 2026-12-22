@@ -137,10 +137,7 @@ public final class HolstActivity extends TabletUi {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
         immersive();
-        if (state != null || !receive(getIntent())) {
-            if (prefs.getBoolean("resume", true)) openCurrent();
-            else showList();
-        }
+        if (state != null || !receive(getIntent())) restoreLastBoard();
         if (!prefs.getBoolean("shown", false) && mode == Mode.BOARD && boards.current() != null) {
             hint.setVisibility(View.VISIBLE);
             hint.setOnClickListener(v -> showList());
@@ -154,7 +151,29 @@ public final class HolstActivity extends TabletUi {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        receive(intent);
+        if (!receive(intent) && Intent.ACTION_MAIN.equals(intent.getAction())) restoreLastBoard();
+    }
+
+    private void restoreLastBoard() {
+        int index = Navigation.restore(boards, prefs.getString("lastBoard", ""));
+        if (index < 0) { showList(); return; }
+        photoTicket++;
+        overlay.setPadding(dp(16), dp(16), dp(16), dp(16));
+        settingsFromBoard = false;
+        String target = boards.items.get(index).url;
+        if (web != null && !failed && target.equals(opened) && web.getProgress() == 100
+                && Navigation.route(web.getUrl()) == Navigation.Route.HOLST) {
+            String path = Uri.parse(web.getUrl()).getPath();
+            if ("".equals(path) || "/".equals(path) || (path != null && path.startsWith("/workspace")))
+                web.loadUrl(target);
+        }
+        chooseBoard(index);
+    }
+
+    private void rememberBoard(String url) {
+        String board = Navigation.viewedBoard(url);
+        if (!board.isEmpty() && !board.equals(prefs.getString("lastBoard", "")))
+            prefs.edit().putString("lastBoard", board).apply();
     }
 
     private boolean receive(Intent intent) {
@@ -428,6 +447,8 @@ public final class HolstActivity extends TabletUi {
     }
 
     private void forget(String url) {
+        if (Boards.sameBoard(url, prefs.getString("lastBoard", "")))
+            prefs.edit().remove("lastBoard").apply();
         cancelShot();
         recent.discard(url);
         if (url.equals(opened)) releaseWeb();
@@ -453,7 +474,7 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.3.3", 21, INK, true), 16);
+        add(sheet, label("Холст для планшета  1.3.5", 21, INK, true), 16);
         add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
         add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
@@ -544,9 +565,6 @@ public final class HolstActivity extends TabletUi {
             updateUsage();
         }
         add(sheet, button("Очистить кэш", PALE, RED, () -> confirmClear(false)), 14);
-        add(sheet, label("Запуск", 19, INK, true), 18);
-        toggle("Открывать последнюю доску", prefs.getBoolean("resume", true),
-            on -> prefs.edit().putBoolean("resume", on).apply());
         add(sheet, button("О программе", PALE, INK, this::about), 10);
         add(sheet, button("Готово", BLUE, WHITE, this::closeSettings), 10);
     }
@@ -740,7 +758,10 @@ public final class HolstActivity extends TabletUi {
             return;
         }
         showBoard();
-        if (!item.url.equals(opened) || web == null || failed) load(item.url, false);
+        if (!item.url.equals(opened) || web == null || failed) {
+            rememberBoard(item.url);
+            load(item.url, false);
+        }
     }
 
     private void retry() {
@@ -890,8 +911,12 @@ public final class HolstActivity extends TabletUi {
             @Override public void onPageStarted(WebView v, String location, Bitmap icon) {
                 if (v == web) cancelShot();
             }
+            @Override public void doUpdateVisitedHistory(WebView v, String location, boolean reload) {
+                if (v == web && !failed) rememberBoard(location);
+            }
             @Override public void onPageFinished(WebView v, String location) {
                 if (v != web || failed) return;
+                rememberBoard(v.getUrl());
                 v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
                 screen.install(v);
                 scheduleShot(6500, 3);
@@ -1042,7 +1067,10 @@ public final class HolstActivity extends TabletUi {
     @Override protected void onPause() {
         resumed = false;
         cancelShot();
-        if (web != null && !failed) web.onPause();
+        if (web != null && !failed) {
+            rememberBoard(web.getUrl());
+            web.onPause();
+        }
         super.onPause();
     }
 
