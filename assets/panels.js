@@ -17,10 +17,10 @@
         "#pm-tab::after{content:'';width:6px;height:66px;background:#7287b5;border-radius:6px;" +
             "box-shadow:0 0 0 1px #ffffffaf,0 1px 5px #142b4850;opacity:.85}",
         "#pm-tab[hidden]{display:none!important}",
-        "#pm-settings{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;" +
+        "#pm-settings,#pm-minimize,#pm-exit{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;" +
             "border:0;border-top:1px solid #8892a333;background:transparent;color:inherit;" +
             "font:inherit;text-align:left;cursor:pointer;min-height:44px;touch-action:manipulation}",
-        "#pm-settings:active,#pm-settings:hover{background:#8494b226}"
+        "#pm-settings:active,#pm-settings:hover,#pm-minimize:active,#pm-minimize:hover,#pm-exit:active,#pm-exit:hover{background:#8494b226}"
     ].join("\n");
     document.head.appendChild(css);
     const tab = document.createElement("button");
@@ -58,19 +58,28 @@
             if (!anchor && !(items.length >= 4 &&
                 /История версий|Version history/i.test(menu.textContent) &&
                 /Экспорт|Export|Сетка|Grid/i.test(menu.textContent))) continue;
-            const button = document.createElement("button");
-            button.id = "pm-settings";
-            button.type = "button";
-            button.setAttribute("role", "menuitem");
-            button.innerHTML = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h5m5 0h8M3 12h10m5 0h3M3 18h3m5 0h10"/><circle cx="10.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="8.5" cy="18" r="2.4"/></svg><span>Настройки</span>';
-            button.addEventListener("click", e => {
-                e.preventDefault();
-                e.stopPropagation();
-                menu.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",code:"Escape",bubbles:true}));
-                location.href = "pmtools-holst://settings";
-            });
-            if (anchor) anchor.after(button);
-            else menu.appendChild(button);
+            const commands = [
+                ["settings", "Настройки", '<path d="M3 6h5m5 0h8M3 12h10m5 0h3M3 18h3m5 0h10"/><circle cx="10.5" cy="6" r="2.4"/><circle cx="15.5" cy="12" r="2.4"/><circle cx="8.5" cy="18" r="2.4"/>'],
+                ["minimize", "Свернуть", '<path d="M4 17h16"/>'],
+                ["exit", "Выход из приложения", '<path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/>']
+            ];
+            let previous = anchor;
+            for (const [command, label, icon] of commands) {
+                const button = document.createElement("button");
+                button.id = "pm-" + command;
+                button.type = "button";
+                button.setAttribute("role", "menuitem");
+                button.innerHTML = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + icon + '</svg><span>' + label + '</span>';
+                button.addEventListener("click", e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    menu.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",code:"Escape",bubbles:true}));
+                    location.href = "pmtools-holst://" + command;
+                });
+                if (previous) previous.after(button);
+                else menu.appendChild(button);
+                previous = button;
+            }
         }
     }
     function markZoom() {

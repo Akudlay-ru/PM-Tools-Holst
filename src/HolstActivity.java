@@ -330,6 +330,7 @@ public final class HolstActivity extends TabletUi {
             moveTaskToBack(true);
         }));
         add(sheet, footer, 4);
+        add(sheet, button("Выход из приложения", WHITE, RED, this::finishAndRemoveTask), 4);
     }
 
     private interface CacheJob { void run() throws IOException; }
@@ -387,7 +388,7 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.3.1", 21, INK, true), 16);
+        add(sheet, label("Холст для планшета  1.3.2", 21, INK, true), 16);
         add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
         add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
@@ -686,10 +687,20 @@ public final class HolstActivity extends TabletUi {
         if (!request.isForMainFrame()) return false;
         if (web != source || isDestroyed()) return true;
         String link = request.getUrl().toString();
-        if ("pmtools-holst://settings".equals(link)) {
+        boolean minimize = "pmtools-holst://minimize".equals(link);
+        boolean exit = "pmtools-holst://exit".equals(link);
+        if (minimize || exit || "pmtools-holst://settings".equals(link)) {
             if (!popup && mode == Mode.BOARD && (request.hasGesture() ||
                     android.os.SystemClock.uptimeMillis() - touchedAt < 1200)
                     && Navigation.route(source.getUrl()) == Navigation.Route.HOLST) {
+                if (minimize || exit) {
+                    if (resumed) main.post(() -> {
+                        if (isFinishing() || isDestroyed() || web != source || !resumed || mode != Mode.BOARD) return;
+                        if (exit) finishAndRemoveTask();
+                        else moveTaskToBack(true);
+                    });
+                    return true;
+                }
                 settingsFromBoard = true;
                 settings();
             }

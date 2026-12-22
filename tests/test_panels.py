@@ -27,6 +27,14 @@ check(q('#mcp').nextElementSibling === q('#pm-settings'));
 check(q('#pm-settings').textContent.trim() === 'Настройки');
 q('#pm-settings').click();
 check(loc.href === 'pmtools-holst://settings');
+check(q('#pm-settings').nextElementSibling === q('#pm-minimize'));
+check(q('#pm-minimize').textContent.trim() === 'Свернуть');
+q('#pm-minimize').click();
+check(loc.href === 'pmtools-holst://minimize');
+check(q('#pm-minimize').nextElementSibling === q('#pm-exit'));
+check(q('#pm-exit').textContent.trim() === 'Выход из приложения');
+q('#pm-exit').click();
+check(loc.href === 'pmtools-holst://exit');
 q('section').remove();
 boot(1,true);
 check(hidden() && !q('#pm-tab').hidden);
@@ -67,5 +75,5 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-15":
+    if title != "PASSED-21":
         raise SystemExit(1)
