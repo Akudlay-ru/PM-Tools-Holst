@@ -57,6 +57,16 @@ final class TabletScreen {
         }
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
+            // Samsung can grant control only after the window is attached or
+            // after leaving split view. Reapply the last request at that point.
+            ui.root.post(() -> {
+                if (ui.isDestroyed()) return;
+                WindowInsetsController c = window.getInsetsController();
+                if (c != null) c.addOnControllableInsetsChangedListener((controller, types) -> {
+                    if ((types & (WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars())) != 0)
+                        ui.root.post(this::applyIfFocused);
+                });
+            });
             ui.root.setOnApplyWindowInsetsListener((view, insets) -> {
                 int types = WindowInsets.Type.ime();
                 if (nav) types |= WindowInsets.Type.navigationBars();
@@ -96,11 +106,43 @@ final class TabletScreen {
     }
 
     void save(WebView web) {
-        prefs.edit().putBoolean("showNavigation", nav).putBoolean("showStatus", status)
-            .putBoolean("zoomControls", zoom).putInt("tools", tools).apply();
+        prefs.edit().putBoolean("zoomControls", zoom).putInt("tools", tools).apply();
+        install(web);
+    }
+
+    private void applyIfFocused() {
+        if (ui.isDestroyed() || !ui.hasWindowFocus()) return;
         bars();
         ui.root.requestApplyInsets();
-        install(web);
+    }
+
+    void saveBars() {
+        prefs.edit().putBoolean("showNavigation", nav).putBoolean("showStatus", status).apply();
+        bars();
+        ui.root.requestApplyInsets();
+        if (Build.VERSION.SDK_INT >= 30) {
+            ui.root.removeCallbacks(checkBars);
+            ui.root.postDelayed(checkBars, 650);
+        }
+    }
+
+    private boolean barMismatch() {
+        WindowInsets insets = ui.root.getRootWindowInsets();
+        return insets != null && !insets.isVisible(WindowInsets.Type.ime()) &&
+            (insets.isVisible(WindowInsets.Type.navigationBars()) != nav ||
+            insets.isVisible(WindowInsets.Type.statusBars()) != status);
+    }
+
+    private final Runnable checkBars = this::verifyBars;
+    private void verifyBars() {
+        if (ui.isDestroyed() || !ui.hasWindowFocus() || !barMismatch()) return;
+        // Retry once after a window or keyboard animation. Never fight a user swipe.
+        applyIfFocused();
+        ui.root.postDelayed(() -> {
+            if (!ui.isDestroyed() && ui.hasWindowFocus() && barMismatch())
+                android.widget.Toast.makeText(ui, "В этом режиме Android управляет видимостью системных панелей.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }, 650);
     }
 
     void bars() {
@@ -112,13 +154,20 @@ final class TabletScreen {
                     | WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS;
                 c.setSystemBarsAppearance(!status && ui.isInMultiWindowMode() ? caption : 0, caption);
             }
-            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            if (nav) c.show(WindowInsets.Type.navigationBars());
-            else c.hide(WindowInsets.Type.navigationBars());
-            if (status) c.show(WindowInsets.Type.statusBars());
-            else c.hide(WindowInsets.Type.statusBars());
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(light, light);
+            c.setSystemBarsBehavior(nav && status ? WindowInsetsController.BEHAVIOR_DEFAULT
+                : WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            int navigation = WindowInsets.Type.navigationBars(), top = WindowInsets.Type.statusBars();
+            int show = (nav ? navigation : 0) | (status ? top : 0);
+            int hide = (navigation | top) & ~show;
+            if (hide != 0) c.hide(hide);
+            if (show != 0) c.show(show);
         } else {
-            int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (!nav || !status) flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
             if (!nav) flags |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
             if (!status) flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
             window.getDecorView().setSystemUiVisibility(flags);

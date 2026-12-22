@@ -55,6 +55,28 @@ final class BoardTabs {
         if (!open(i)) close(i);
     }
 
+    static final class Hold {
+        private boolean waiting;
+        boolean dragging;
+        void down() { waiting = true; dragging = false; }
+        void move(float dx, float dy, int slop) {
+            if (dx*dx + dy*dy > slop*slop) waiting = false;
+        }
+        boolean longPress() {
+            if (!waiting) return false;
+            waiting = false;
+            dragging = true;
+            return true;
+        }
+        void end() { waiting = dragging = false; }
+    }
+
+    static int dropEdge(int x, int y, int w, int h, int band) {
+        int side = Math.min(x,w-x), end = Math.min(y,h-y);
+        if (side <= band && side < end) return x < w/2 ? LEFT : RIGHT;
+        return y < h/2 ? TOP : BOTTOM;
+    }
+
     static int edge(int edge) { return edge >= TOP && edge <= RIGHT ? edge : TOP; }
     static int align(int align) { return align >= MIN && align <= MAX ? align : MIN; }
     static boolean vertical(int edge) { return edge == LEFT || edge == RIGHT; }

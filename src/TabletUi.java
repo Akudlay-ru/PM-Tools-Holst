@@ -204,6 +204,28 @@ abstract class TabletUi extends Activity {
         add(sheet, s, 2);
     }
 
+    // Inline sections share the same sheet and Back action. Keep the original
+    // sheet for asynchronous cache updates and bookmark actions.
+    void section(String title, boolean expanded, Runnable content) {
+        LinearLayout owner = sheet;
+        TextView header = label("", 17, INK, true);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12),0,dp(12),0);
+        header.setMinHeight(dp(46));
+        add(owner, header, 8);
+        int start = owner.getChildCount();
+        content.run();
+        int end = owner.getChildCount();
+        Consumer<Boolean> display = open -> {
+            header.setText((open ? "▾   " : "▸   ") + title);
+            header.setContentDescription(title + (open ? ", свернуть" : ", раскрыть"));
+            header.setSelected(open);
+            for (int i = start; i < end; i++) owner.getChildAt(i).setVisibility(open ? View.VISIBLE : View.GONE);
+        };
+        action(header, PALE, () -> display.accept(!header.isSelected()));
+        display.accept(expanded);
+    }
+
     void slider(String title, int max, int initial, IntFunction<String> format, IntConsumer use) {
         LinearLayout row = line(false);
         flex(row, label(title, 16, INK, true));

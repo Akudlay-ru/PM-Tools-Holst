@@ -17,9 +17,10 @@
         "#pm-tab::after{content:'';width:6px;height:66px;background:#7287b5;border-radius:6px;" +
             "box-shadow:0 0 0 1px #ffffffaf,0 1px 5px #142b4850;opacity:.85}",
         "#pm-tab[hidden],#pm-window[hidden]{display:none!important}",
+        "[data-pm-anchor]{transition-property:opacity,background-color,color,box-shadow!important}",
         "[data-pm-shift]{translate:var(--pm-window-offset) 0!important}",
         "#pm-window{position:fixed;right:10px;display:flex;align-items:center;padding:2px;box-sizing:border-box;" +
-            "height:44px;width:88px;border-radius:10px;border:1px solid #dfe1e8;background:#fff;color:#2c3450;" +
+            "height:44px;width:88px;border-radius:8px;border:1px solid #dfe1e8;background:#fff;color:#2c3450;" +
             "box-shadow:0 1px 5px #142b4812;z-index:990;overflow:hidden}",
         "#pm-window[data-dark]{background:#252527;color:#eee;border-color:#424246}",
         "#pm-window button{display:grid;place-items:center;flex:1;height:100%;border:0;border-radius:7px;" +
@@ -43,7 +44,7 @@
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", "Окно приложения");
     for (const [command, label, path] of [
-        ["minimize", "Свернуть", "M4 12H20"],
+        ["minimize", "Свернуть", "M5 19H19"],
         ["exit", "Выход из приложения", "M5 5L19 19M19 5L5 19"]
     ]) {
         const button = document.createElement("button");
@@ -59,18 +60,38 @@
         controls.appendChild(button);
     }
     document.body.appendChild(controls);
-    const shifted = new Set();
-    function unshiftTools() {
-        for (const el of shifted) el.removeAttribute("data-pm-shift");
-        shifted.clear();
+    let shifted = new Set(), offset = 0;
+    // Read the original coordinates without removing a live transform. A host
+    // transition or a menu opening must not push the toolbar back and forth.
+    function naturalRect(el) {
+        const r = el.getBoundingClientRect();
+        if (offset && el.closest("[data-pm-shift]")) r.x += offset;
+        return r;
+    }
+    function positionTools(next, amount) {
+        for (const el of shifted) {
+            if (!next.has(el)) el.removeAttribute("data-pm-shift");
+        }
+        if (amount !== offset) root.style.setProperty("--pm-window-offset", -amount + "px");
+        for (const el of next) {
+            if (!shifted.has(el)) {
+                el.setAttribute("data-pm-anchor", "");
+                el.setAttribute("data-pm-shift", "");
+            }
+        }
+        shifted = next;
+        offset = amount;
     }
     function placeWindow(boxes, visible, dark) {
-        controls.hidden = true;
-        if (!visible || innerWidth < 130 || innerHeight < 110) return;
+        if (!visible || innerWidth < 130 || innerHeight < 110) {
+            controls.hidden = true;
+            positionTools(new Set(),0);
+            return;
+        }
         // The layout row spans the viewport, including the empty gap between
         // toolbars. Measure its children rather than reserving the whole row.
         for (const el of boxes) {
-            const b = el.getBoundingClientRect();
+            const b = naturalRect(el);
             if (b.top >= 56 || b.bottom <= 0 || b.height > 112 || el.matches("button,[role=button]")) continue;
             const style = getComputedStyle(el);
             if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.backgroundImage !== "none") continue;
@@ -82,45 +103,44 @@
             if (b.width < innerWidth * .6 && !(style.flexGrow > 0)) continue;
             boxes.delete(el);
             for (const child of el.children) {
-                const r = child.getBoundingClientRect();
+                const r = naturalRect(child);
                 if (r.width && r.height && getComputedStyle(child).visibility !== "hidden") boxes.add(child);
             }
         }
-        const top = new Set();
+        const top = new Set(), right = new Set();
         for (const el of boxes) {
             let group = el;
             for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
-                const b = node.getBoundingClientRect();
+                const b = naturalRect(node);
                 if (b.height && b.height <= 84 && b.top < 56 && b.left > innerWidth * .50)
                     group = node;
             }
-            const b = group.getBoundingClientRect();
+            const b = naturalRect(group);
             if (b.width && b.bottom > 0 && b.top < 56 && b.height <= 84) top.add(group);
         }
         let leftEnd = 0, rightStart = innerWidth, rightEnd = 0;
         for (const el of top) {
-            const b = el.getBoundingClientRect();
+            const b = naturalRect(el);
             if (b.left > innerWidth * .50) {
-                shifted.add(el);
+                right.add(el);
                 rightStart = Math.min(rightStart, b.left);
                 rightEnd = Math.max(rightEnd, b.right);
             } else leftEnd = Math.max(leftEnd, b.right);
         }
-        // Reserve 88px for both buttons, 10px at the edge and an 8px gap.
-        // Holst can have 0, 8 or 12px of padding already on the right.
-        const shift = Math.ceil(rightEnd - (innerWidth-106));
+        // Keep 22px between the 88px control group and Holst, including
+        // fractional pixels, borders and shadows. Leave 12px on the left.
+        const shift = Math.max(0, Math.ceil(rightEnd - (innerWidth-120)));
         let y = 10;
-        if (shift > 0 && rightStart-leftEnd >= shift+8 && CSS.supports("translate","-1px 0")) {
-            root.style.setProperty("--pm-window-offset", -shift + "px");
+        if (shift && rightStart-leftEnd >= shift+12 && CSS.supports("translate","-1px 0")) {
             let topEdge = Infinity, bottomEdge = 0;
-            for (const el of shifted) {
-                const b = el.getBoundingClientRect();
+            for (const el of right) {
+                const b = naturalRect(el);
                 topEdge = Math.min(topEdge,b.top);
                 bottomEdge = Math.max(bottomEdge,b.bottom);
             }
             y = Math.max(4,Math.round((topEdge+bottomEdge-44)/2));
-            for (const el of shifted) el.setAttribute("data-pm-shift", "");
-        } else shifted.clear();
+            positionTools(right,shift);
+        } else positionTools(new Set(),0);
         // In a narrow window put the pair immediately below the existing toolbar.
         const rightBoxes = [...boxes].map(el => el.getBoundingClientRect())
             .filter(b => b.right > innerWidth-106 && b.width && b.height && b.bottom > 0 &&
@@ -129,7 +149,7 @@
             if (b.top >= y+52) break;
             y = Math.max(y, Math.ceil(b.bottom)+8);
         }
-        if (y+44 > innerHeight-8 || y > innerHeight*.45) { unshiftTools(); return; }
+        if (y+44 > innerHeight-8 || y > innerHeight*.45) { controls.hidden = true; positionTools(new Set(),0); return; }
         controls.style.top = y + "px";
         controls.toggleAttribute("data-dark", dark);
         controls.hidden = false;
@@ -147,8 +167,8 @@
     function report() {
         pending = 0;
         if (!port) return;
-        unshiftTools();
         const container = panels();
+        if (container && !showZoom && !folded) markZoom();
         const dialog = [...document.querySelectorAll('[role=menu], [role=dialog], [aria-modal=true], dialog[open], [data-radix-menu-content]')]
             .some(e => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
         const board = container || document.querySelector(".boardContainer canvas");
@@ -175,7 +195,8 @@
                 boxes.add(group);
             }
         }
-        placeWindow(boxes, !!board && !dialog && !folded, dark);
+        if (dialog && board && !folded) controls.hidden = true;
+        else placeWindow(boxes, !!board && !folded, dark);
         if (resize) {
             for (const el of observed) if (!boxes.has(el)) { resize.unobserve(el); observed.delete(el); }
             for (const el of boxes) if (!observed.has(el)) { resize.observe(el); observed.add(el); }
@@ -207,6 +228,7 @@
         const present = !!panels();
         root.toggleAttribute("data-pm-folded", present && folded && mode !== 0);
         root.toggleAttribute("data-pm-hide-zoom", present && !showZoom);
+        if (present && !folded && !showZoom) markZoom();
         tab.hidden = !present || mode !== 1 || !folded;
         tab.setAttribute("aria-label", "Показать инструменты");
     }
@@ -257,17 +279,31 @@
     }
     function markZoom() {
         const container = panels();
-        if (!container || showZoom || folded || container.querySelector("[data-pm-zoom]")) return;
-        for (const el of container.querySelectorAll("button,[role=button],span,div")) {
-            if (!/^\s*<?\s*\d{1,4}\s*%\s*$/.test(el.textContent)) continue;
-            let group = el;
-            for (let p = el; p && p !== container; p = p.parentElement) {
-                const r = p.getBoundingClientRect();
-                if (r.width > 420 || r.height > 100) break;
-                if (r.width && r.height && r.bottom > innerHeight * 0.6) group = p;
-            }
-            if (group !== el || el.getBoundingClientRect().bottom > innerHeight * 0.6) {
-                group.setAttribute("data-pm-zoom", "");
+        const button = "button,[role=button]";
+        const percent = /^\s*[<>]?\s*\d{1,4}(?:[.,]\d+)?\s*%\s*$/;
+        for (const el of container.querySelectorAll("button,[role=button],span,div,input")) {
+            if (!percent.test(el.value || el.textContent) || el.closest("[data-pm-zoom]")) continue;
+            // Icon-only +/- buttons contribute no text. Their parent can
+            // also read as "45%" but is not the percentage control.
+            if (!el.matches(button) && el.querySelector(button)) continue;
+            const target = el.closest(button) || el;
+            const b = target.getBoundingClientRect();
+            if (!b.width || !b.height || b.width > 240 || b.height > 90 ||
+                (b.top > 108 && b.bottom < innerHeight-108)) continue;
+            // Stop at the smallest group with the percentage and its two
+            // neighbours. Share, help and the rest of the toolbar stay live.
+            let middle = target;
+            for (let group = target.parentElement; group && group !== container;
+                    middle = group, group = group.parentElement) {
+                const rect = group.getBoundingClientRect();
+                if (rect.height > 110) break;
+                const prev = middle.previousElementSibling, next = middle.nextElementSibling;
+                if (!prev || !next) continue;
+                const control = n => n.matches(button) || n.querySelector(button);
+                if (!control(prev) || !control(next)) continue;
+                if (group.children.length === 3 && rect.width <= 320)
+                    group.setAttribute("data-pm-zoom", "");
+                else for (const node of [prev,middle,next]) node.setAttribute("data-pm-zoom", "");
                 break;
             }
         }
@@ -275,7 +311,7 @@
     function refresh() {
         queued = false;
         render();
-        if (panels()) { insertSettings(); markZoom(); }
+        if (panels()) insertSettings();
     }
     const watch = new MutationObserver(() => {
         if (!queued) { queued = true; setTimeout(refresh, 40); }

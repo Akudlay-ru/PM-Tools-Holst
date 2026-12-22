@@ -19,7 +19,8 @@ const install = (location) => __SCRIPT__;
 const boot = install(loc);
 const q = x => document.querySelector(x);
 let n = 0;
-const check = x => { n++; if(!x){ document.title = 'FAILED-'+n; throw new Error(n) } };
+const errors = [];
+const check = (x,why) => { n++; if(!x) errors.push(why || n) };
 const hidden = () => getComputedStyle(q('.board-ui-panels-container')).display === 'none';
 boot(0,true);
 check(!hidden() && q('#pm-tab').hidden);
@@ -131,7 +132,63 @@ setTimeout(()=>{
         left.after(space);
         await wait(120);
         check(aligned());
+        // A transition on the host toolbar must never animate the reserved gap.
+        const inset = () => win.getBoundingClientRect().left - group.getBoundingClientRect().right;
+        check(inset() >= 16, "window clearance");
+        check(win.firstElementChild.querySelector("path").getBBox().y >= 17, "low minimize line");
+        let shifts = 0;
+        const changes = new MutationObserver(list => shifts += list.length);
+        changes.observe(group,{attributes:true,attributeFilter:["data-pm-shift"]});
+        group.style.transition = "all 0.3s";
+        for (let i=0; i<4; i++) {
+            window.dispatchEvent(new Event('resize'));
+            await wait(85);
+            check(group.getBoundingClientRect().left===x && aligned(),"toolbar moves");
+        }
+        check(!shifts, "repeated repositioning");
+        changes.disconnect();
+        const popup = document.createElement('div');
+        popup.setAttribute("role","menu");
+        document.body.appendChild(popup);
+        await wait(100);
+        check(win.hidden && group.getBoundingClientRect().left===x,"menu moved toolbar");
+        popup.remove();
+        await wait(100);
+        check(aligned(),"return from menu");
         row.remove();
+        q("#zoom").remove();
+        const topZoom = document.createElement('div');
+        topZoom.style.cssText="position:fixed;top:8px;right:10px;height:44px;background:white;display:flex";
+        topZoom.innerHTML='<button>Share</button><div style="display:flex"><button>−</button>' +
+            '<button><span>1%</span></button><button>+</button></div><button>?</button>';
+        q(".board-ui-panels-container").appendChild(topZoom);
+        const shown = el => el.getClientRects().length > 0;
+        boot(0,false);
+        await wait(100);
+        check(!shown(topZoom.querySelector("span")), "top zoom still shown");
+        check(shown(topZoom.firstChild) && shown(topZoom.lastChild), "neighbour hidden");
+        boot(0,true);
+        await wait(100);
+        check(shown(topZoom.querySelector("span")), "show zoom");
+        boot(1,false);
+        q("#pm-tab").click();
+        await wait(100);
+        check(!shown(topZoom.querySelector("span")), "zoom on reveal");
+        topZoom.children[1].outerHTML='<div><button>−</button><button>37 %</button><button>+</button></div>';
+        await wait(120);
+        check(!shown(topZoom.children[1].children[1]),"zoom after redraw");
+        boot(0,true);
+        await wait(100);
+        check(shown(topZoom.children[1].children[1]),"zoom restored");
+        topZoom.children[1].outerHTML='<div><button><svg width="12"></svg></button><button>45%</button>' +
+            '<button><svg width="12"></svg></button></div>';
+        topZoom.querySelectorAll("svg").forEach(s=>s.setAttribute("height","12"));
+        boot(0,false);
+        await wait(100);
+        check(shown(topZoom.firstChild) && shown(topZoom.lastChild), "icon zoom hid share");
+        check(!shown(topZoom.children[1].children[1]), "icon zoom still shown");
+        boot(0,true);
+        topZoom.remove();
         tools.style.left='100px';
         await wait(100);
         check(state[4] === 100);
@@ -147,7 +204,7 @@ setTimeout(()=>{
         await wait(100);
         check(q('#pm-tab').hidden);
         check(state[2] === 0);
-        document.title = 'PASSED-'+n;
+        document.title = errors.length ? 'FAILED ' + errors.join(', ') : 'PASSED-'+n;
     })();
 },350);
 </script>""".replace("__SCRIPT__", script)
@@ -157,9 +214,9 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
     page.write_text(html, encoding="utf-8")
     result = subprocess.run([browser, "--headless", "--no-first-run",
         "--disable-background-networking", "--user-data-dir=" + str(Path(work) / "profile"),
-        "--window-size=1280,800", "--virtual-time-budget=3500", "--dump-dom", page.as_uri()],
+        "--window-size=1280,800", "--virtual-time-budget=6000", "--dump-dom", page.as_uri()],
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-47":
+    if title != "PASSED-64":
         raise SystemExit(1)

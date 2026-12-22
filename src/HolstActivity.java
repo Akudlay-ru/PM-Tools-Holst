@@ -57,12 +57,11 @@ import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
 public final class HolstActivity extends TabletUi {
-    private enum Mode { BOARD, LIST, EDIT, REMOVE, SETTINGS, CLEAR, ARCHIVE, PHOTO, ABOUT }
+    private enum Mode { BOARD, LIST, EDIT, REMOVE, CLEAR, ARCHIVE, PHOTO }
     private Mode mode = Mode.BOARD;
     private Boards boards;
     private BoardTabs tabs;
     private TabStrip strip;
-    private int tabEdge, tabAlign;
     private boolean tabsVisible;
     private SharedPreferences prefs;
     private WebView web;
@@ -79,7 +78,7 @@ public final class HolstActivity extends TabletUi {
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private PreviewCache disk;
-    private boolean captureEnabled, resumed, capturing, settingsFromBoard;
+    private boolean captureEnabled, resumed, capturing;
     private TabletScreen screen;
     private LauncherIcons icons;
     private long touchedAt = -10000;
@@ -97,8 +96,6 @@ public final class HolstActivity extends TabletUi {
         boards = readCatalog();
         tabs = new BoardTabs(boards, readTabs());
         tabsVisible = prefs.getBoolean("tabsVisible", true);
-        tabEdge = BoardTabs.edge(prefs.getInt("tabEdge", BoardTabs.TOP));
-        tabAlign = BoardTabs.align(prefs.getInt("tabAlign", BoardTabs.MIN));
         icons = new LauncherIcons(this);
         recent = new RecentBoards<>(prefs.getInt("recent", 2), WebView::destroy);
         diskMb = PreviewCache.SIZES[PreviewCache.limitIndex(prefs.getInt("diskMb", 64))];
@@ -115,10 +112,7 @@ public final class HolstActivity extends TabletUi {
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setVisibility(View.GONE);
         surface.addView(progress, new FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.TOP));
-        strip = new TabStrip(this, prefs, () -> readBoardTitle(web), () -> {
-            settingsFromBoard = true;
-            settings();
-        }, this::showList, () -> {
+        strip = new TabStrip(this, prefs, () -> readBoardTitle(web), this::showList, () -> {
             cancelShot();
             hint.setVisibility(View.GONE);
             edit(-1);
@@ -173,13 +167,11 @@ public final class HolstActivity extends TabletUi {
         if (index < 0) { openSpace(Navigation.HOME); return; }
         photoTicket++;
         overlay.setPadding(dp(16), dp(16), dp(16), dp(16));
-        settingsFromBoard = false;
         chooseBoard(index);
     }
 
     private void openSpace(String url) {
         hint.setVisibility(View.GONE);
-        settingsFromBoard = false;
         showBoard();
         load(url, false);
     }
@@ -244,7 +236,6 @@ public final class HolstActivity extends TabletUi {
         }
         photoTicket++;
         overlay.setPadding(dp(16), dp(16), dp(16), dp(16));
-        settingsFromBoard = false;
         chooseBoard(Navigation.accept(boards, url));
         return true;
     }
@@ -314,8 +305,7 @@ public final class HolstActivity extends TabletUi {
 
     private void back() {
         if (mode == Mode.BOARD && login.active()) { cancelLogin(); return; }
-        if (mode == Mode.CLEAR || mode == Mode.ABOUT) { settings(); return; }
-        if (mode == Mode.SETTINGS) { closeSettings(); return; }
+        if (mode == Mode.CLEAR) { cacheSettings(); return; }
         if (mode == Mode.PHOTO) { archive(); return; }
         if (mode == Mode.LIST) {
             if (web == null && !failed) moveTaskToBack(true);
@@ -366,13 +356,8 @@ public final class HolstActivity extends TabletUi {
     }
 
     private void drawTabs() {
-        strip.show(boards, tabs, tabsVisible, tabEdge, tabAlign);
-    }
-
-    private void saveTabLayout() {
-        prefs.edit().putBoolean("tabsVisible", tabsVisible).putInt("tabEdge", tabEdge)
-            .putInt("tabAlign", tabAlign).apply();
-        drawTabs();
+        strip.show(boards, tabs, tabsVisible, BoardTabs.edge(prefs.getInt("tabEdge", BoardTabs.TOP)),
+            BoardTabs.align(prefs.getInt("tabAlign", BoardTabs.MIN)));
     }
 
     private void chooseBoard(int index) {
@@ -416,19 +401,68 @@ public final class HolstActivity extends TabletUi {
         scheduleShot(2200, 0);
     }
 
-    private void showList() {
-        settingsFromBoard = false;
+    private void showList() { showMenu(true, false); }
+    private void settings() { showMenu(false, false); }
+    private void cacheSettings() { showMenu(false, true); }
+
+    private void showMenu(boolean boardsOpen, boolean cacheOpen) {
         cancelShot();
         hideKeyboard();
         hint.setVisibility(View.GONE);
         mode = Mode.LIST;
-        panel("Мои доски", this::back);
+        panel("Холст", this::back);
+        section("Мои доски  ·  " + boards.items.size(), boardsOpen || web == null, this::boardLinks);
+        add(sheet, label("Инструменты Holst", 17, INK, true), 16);
+        choices(new String[]{"Всегда", "Полоска", "Жест"}, screen.tools, n -> {
+            screen.tools = n;
+            screen.save(web);
+        });
+        toggle("Показывать вкладки", tabsVisible, on -> {
+            tabsVisible = on;
+            prefs.edit().putBoolean("tabsVisible", on).apply();
+            drawTabs();
+        });
+        toggle("Кнопки масштаба Holst", screen.zoom, on -> { screen.zoom = on; screen.save(web); });
+        add(sheet, label("Экран Android", 17, INK, true), 10);
+        toggle("Панель навигации", screen.nav, on -> { screen.nav = on; screen.saveBars(); });
+        toggle("Верхняя строка состояния", screen.status, on -> { screen.status = on; screen.saveBars(); });
+        toggle("Не гасить экран", root.getKeepScreenOn(), enabled -> {
+            root.setKeepScreenOn(enabled);
+            prefs.edit().putBoolean("awake", enabled).apply();
+        });
+        section("Кэш", cacheOpen, this::cacheControls);
+        section("Значок приложения", false, this::iconControls);
+        if (Build.VERSION.SDK_INT >= 31)
+            add(sheet, button("Открывать ссылки в Холсте", SOFT, BLUE, this::linkSettings), 8);
+        LinearLayout footer = line(false);
+        if (opened != null && (web != null || failed)) {
+            flex(footer, button("Обновить", PALE, INK, this::retry));
+            footer.addView(new View(this), dp(10), 1);
+        }
+        flex(footer, button("Свернуть", PALE, INK, () -> {
+            if (web != null || failed) showBoard();
+            moveTaskToBack(true);
+        }));
+        add(sheet, footer, 4);
+        add(sheet, button("Выход из приложения", WHITE, RED, this::finishAndRemoveTask), 4);
+        LinearLayout links = line(false);
+        TextView license = label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю.\n\n"
+            + TabletScreen.read(this, "LICENSE.txt"), 13, MUTED, false);
+        license.setVisibility(View.GONE);
+        flex(links, button("Холст 1.4.4 · GitHub", WHITE, BLUE, () -> BrowserLinks.open(this, PROJECT)));
+        links.addView(button("MIT", WHITE, MUTED, () -> license.setVisibility(
+            license.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)), dp(76), WRAP_CONTENT);
+        add(sheet, links, 2);
+        add(sheet, license, 4);
+    }
+
+    private void boardLinks() {
         LinearLayout shortcuts = line(false);
         flex(shortcuts, button("+  Ссылка", BLUE, WHITE, () -> edit(-1)));
         shortcuts.addView(new View(this), dp(10), 1);
-        flex(shortcuts, button("Настройки", PALE, INK, this::settings));
-        add(sheet, shortcuts, 12);
-        add(sheet, button("Пространство Holst", SOFT, BLUE, () -> openSpace(Navigation.HOME)), 10);
+        flex(shortcuts, button("Вставить ссылку", SOFT, BLUE, this::pasteBoard));
+        add(sheet, shortcuts, 8);
+        add(sheet, button("Пространство Holst", SOFT, BLUE, () -> openSpace(Navigation.HOME)), 6);
         if (boards.items.isEmpty()) {
             add(sheet, label("Выберите доску в пространстве или нажмите в браузере «Поделиться» → «Открыть в Холсте».",
                 17, MUTED, false), 18);
@@ -444,24 +478,6 @@ public final class HolstActivity extends TabletUi {
             }, () -> edit(index));
         }
         if (captureEnabled) add(sheet, button("Фрагменты без интернета", SOFT, BLUE, this::archive), 12);
-        add(sheet, button("Вставить ссылку", SOFT, BLUE, this::pasteBoard), 10);
-        if (Build.VERSION.SDK_INT >= 31)
-            add(sheet, button("Открывать ссылки в Холсте", PALE, INK, this::linkSettings), 6);
-        toggle("Не гасить экран", root.getKeepScreenOn(), enabled -> {
-            root.setKeepScreenOn(enabled);
-            prefs.edit().putBoolean("awake", enabled).apply();
-        });
-        LinearLayout footer = line(false);
-        if (opened != null && (web != null || failed)) {
-            flex(footer, button("Обновить", PALE, INK, this::retry));
-            footer.addView(new View(this), dp(10), 1);
-        }
-        flex(footer, button("Свернуть", PALE, INK, () -> {
-            if (web != null || failed) showBoard();
-            moveTaskToBack(true);
-        }));
-        add(sheet, footer, 4);
-        add(sheet, button("Выход из приложения", WHITE, RED, this::finishAndRemoveTask), 4);
     }
 
     private interface CacheJob { void run() throws IOException; }
@@ -513,69 +529,7 @@ public final class HolstActivity extends TabletUi {
         });
     }
 
-    private void closeSettings() {
-        if (settingsFromBoard && web != null) showBoard();
-        else showList();
-    }
-
-    private void about() {
-        mode = Mode.ABOUT;
-        panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.4.3", 21, INK, true), 16);
-        add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
-        add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
-        add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
-        add(sheet, label(TabletScreen.read(this, "LICENSE.txt"), 13, MUTED, false), 18);
-        add(sheet, button("К настройкам", PALE, INK, this::settings), 12);
-    }
-
-    private void settings() {
-        cancelShot();
-        hideKeyboard();
-        hint.setVisibility(View.GONE);
-        mode = Mode.SETTINGS;
-        panel("Настройки", this::closeSettings);
-        add(sheet, label("Вкладки досок", 19, INK, true), 14);
-        toggle("Показывать вкладки", tabsVisible, on -> {
-            tabsVisible = on;
-            saveTabLayout();
-        });
-        add(sheet, label("Потяните за шесть точек рядом с домиком. Касание точек открывает настройки.", 14, MUTED, false), 4);
-        TextView dock = button("Вернуть панель к краю", SOFT, BLUE, () -> {
-            strip.dock();
-            settings();
-        });
-        dock.setVisibility(strip.isManual() ? View.VISIBLE : View.GONE);
-        add(sheet, dock, 8);
-        add(sheet, label("Расположение", 14, MUTED, true), 6);
-        LinearLayout alignment = choiceRow(new String[]{"←", "•", "→"}, tabAlign, n -> {
-            strip.dock();
-            dock.setVisibility(View.GONE);
-            tabAlign = n;
-            saveTabLayout();
-        });
-        updateArrows(alignment);
-        choices(new String[]{"Сверху", "Снизу", "Слева", "Справа"}, tabEdge, n -> {
-            strip.dock();
-            dock.setVisibility(View.GONE);
-            tabEdge = n;
-            updateArrows(alignment);
-            saveTabLayout();
-        });
-        add(sheet, label("Выравнивание", 14, MUTED, true), 14);
-        add(sheet, alignment, 10);
-        add(sheet, label("Инструменты Holst", 19, INK, true), 14);
-        choices(new String[]{"Всегда", "Полоска", "Жест"}, screen.tools, n -> {
-            screen.tools = n;
-            screen.save(web);
-        });
-        add(sheet, label("Нажмите полоску или проведите вправо от середины левого края. Касание доски снова скроет панели.", 14, MUTED, false), 8);
-        toggle("Кнопки масштаба Holst", screen.zoom, on -> { screen.zoom = on; screen.save(web); });
-        add(sheet, label("Экран Android", 19, INK, true), 12);
-        toggle("Показывать кнопки навигации", screen.nav, on -> { screen.nav = on; screen.save(web); });
-        toggle("Показывать верхнюю шторку", screen.status, on -> { screen.status = on; screen.save(web); });
-        add(sheet, label("Для полного экрана выключите обе панели. Если в разделённом режиме остаётся системная полоса, проверьте настройки нескольких окон на планшете.", 14, MUTED, false), 2);
-        add(sheet, label("Иконка приложения", 19, INK, true), 16);
+    private void iconControls() {
         choices(new String[]{"Авторская", "Holst"}, icons.isHolst() ? 1 : 0, n -> {
             try {
                 icons.choose(n == 1);
@@ -585,9 +539,10 @@ public final class HolstActivity extends TabletUi {
                 settings();
             }
         }, "launcher", "holst");
-        add(sheet, label("Кэш", 22, INK, true), 20);
+    }
+
+    private void cacheControls() {
         TextView liveUsage = label("В памяти сейчас " + recent.size() + " из " + recent.limit(), 14, MUTED, false);
-        add(sheet, label("Быстрый возврат", 19, INK, true), 12);
         slider("Лимит фоновых досок", 4, recent.limit(), n -> n == 0 ? "Выкл." : "" + n, n -> {
             recent.resize(n);
             liveUsage.setText("В памяти сейчас " + recent.size() + " из " + recent.limit());
@@ -602,7 +557,7 @@ public final class HolstActivity extends TabletUi {
             captureEnabled = true;
             prefs.edit().putBoolean("snapshots", true).apply();
             resizeDisk();
-            settings();
+            cacheSettings();
         });
         add(sheet, label("После паузы приложение сохраняет изображение видимой части доски в своём кэше на планшете.",
             14, MUTED, false), 0);
@@ -623,27 +578,11 @@ public final class HolstActivity extends TabletUi {
             updateUsage();
         }
         add(sheet, button("Очистить кэш", PALE, RED, () -> confirmClear(false)), 14);
-        add(sheet, button("О программе", PALE, INK, this::about), 10);
-        add(sheet, button("Готово", BLUE, WHITE, this::closeSettings), 10);
-    }
-
-    private void updateArrows(LinearLayout row) {
-        boolean vertical = BoardTabs.vertical(tabEdge);
-        String[] symbols = vertical ? new String[]{"↑", "•", "↓"} : new String[]{"←", "•", "→"};
-        String[] names = vertical ? new String[]{"Сверху", "По центру", "Снизу"}
-            : new String[]{"Слева", "По центру", "Справа"};
-        for (int i = 0; i < symbols.length; i++) {
-            TextView control = (TextView)row.getChildAt(i);
-            control.setText(symbols[i]);
-            control.setTextSize(24);
-            control.setContentDescription(names[i]);
-            control.setTooltipText(names[i]);
-        }
     }
 
     private void confirmClear(boolean disable) {
         mode = Mode.CLEAR;
-        panel(disable ? "Отключить сохранение?" : "Очистить кэш?", this::settings);
+        panel(disable ? "Отключить сохранение?" : "Очистить кэш?", this::cacheSettings);
         String what = disable ? "Сохранённые фрагменты будут удалены с планшета."
             : "Приложение выгрузит фоновые доски, удалит фрагменты и очистит кэш ресурсов WebView.";
         add(sheet, label(what + " Открытая доска, список ссылок и настройки входа сохранятся.",
@@ -661,9 +600,9 @@ public final class HolstActivity extends TabletUi {
                 if (owner != web) owner.destroy();
                 inCache(disk::clear);
             }
-            settings();
+            cacheSettings();
         }), 20);
-        add(sheet, button("Отмена", PALE, INK, this::settings), 8);
+        add(sheet, button("Отмена", PALE, INK, this::cacheSettings), 8);
     }
 
     private String timestamp(long millis) {
@@ -897,7 +836,6 @@ public final class HolstActivity extends TabletUi {
                     });
                     return true;
                 }
-                settingsFromBoard = true;
                 settings();
             }
             return true;

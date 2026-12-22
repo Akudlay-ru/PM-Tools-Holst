@@ -88,6 +88,25 @@ public class BoardTabsTest {
         expect(reveal(0, 150, 200, 265) == 0);
         expect(reveal(100, 268, 120, 0) == 100);
         expect(rotation(LEFT) == -90 && rotation(RIGHT) == 90 && rotation(TOP) == 0);
+        // The middle of the canvas stays horizontal. The nearest edge wins at corners.
+        expect(dropEdge(13,400,1200,800,48) == LEFT);
+        expect(dropEdge(1191,550,1200,800,48) == RIGHT);
+        expect(dropEdge(22,9,1200,800,48) == TOP);
+        expect(dropEdge(15,796,1200,800,48) == BOTTOM);
+        expect(!vertical(dropEdge(58,410,1200,800,48)));
+        expect(!vertical(dropEdge(742,145,1200,800,48)));
+        Hold hold = new Hold();
+        hold.down();
+        hold.move(2,3,8);
+        expect(hold.longPress() && hold.dragging);
+        hold.end();
+        expect(!hold.dragging && !hold.longPress());
+        hold.down();
+        hold.move(9,0,8);
+        expect(!hold.longPress()); // A swipe scrolls the tabs.
+        hold.down();
+        hold.end();
+        expect(!hold.longPress()); // A tap never starts a delayed drag.
         java.util.ArrayList<int[]> obstacles = new java.util.ArrayList<>();
         obstacles.add(new int[]{8,8,440,56});
         obstacles.add(new int[]{480,8,1200,56});
