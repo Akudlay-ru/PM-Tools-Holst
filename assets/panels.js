@@ -30,7 +30,71 @@
     document.body.appendChild(tab);
     let folded = mode !== 0, queued = false;
     const panels = () => document.querySelector(".board-ui-panels-container");
+    // Send geometry only. The native tab titles and links never enter the page.
+    let port, last = "", pending = 0;
+    const observed = new Set();
+    function queueLayout() {
+        if (port && !pending) pending = setTimeout(report, 32);
+    }
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(queueLayout) : null;
+    function report() {
+        pending = 0;
+        if (!port) return;
+        const container = panels();
+        const dialog = [...document.querySelectorAll('[role=menu], [role=dialog], [aria-modal=true], dialog[open], [data-radix-menu-content]')]
+            .some(e => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
+        const board = container || document.querySelector(".boardContainer canvas");
+        const boxes = new Set();
+        let dark = false;
+        if (board && !dialog) {
+            const elements = document.querySelectorAll(
+                ".board-ui-panels-container > *, .board-ui-panels-container button, " +
+                ".board-ui-panels-container [role=button], .board-ui-panels-container [data-testid], " +
+                ".board-wrapper button, [role=toolbar], #pm-tab, [data-pm-zoom]");
+            for (const el of elements) {
+                if (!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") continue;
+                let group = el;
+                for (let node = el; node && node !== container && node !== document.body; node = node.parentElement) {
+                    const b = node.getBoundingClientRect();
+                    if (b.width > innerWidth * .65 && b.height > innerHeight * .65) break;
+                    const style = getComputedStyle(node);
+                    const rgb = style.backgroundColor.match(/[\d.]+/g);
+                    if (rgb && (rgb.length === 3 || +rgb[3] > .7)) {
+                        group = node;
+                        if (+rgb[0] < 95 && +rgb[1] < 95 && +rgb[2] < 105) dark = true;
+                    }
+                }
+                boxes.add(group);
+            }
+        }
+        if (resize) {
+            for (const el of observed) if (!boxes.has(el)) { resize.unobserve(el); observed.delete(el); }
+            for (const el of boxes) if (!observed.has(el)) { resize.observe(el); observed.add(el); }
+        }
+        const data = [innerWidth, innerHeight, board && !dialog ? 1 : 0, dark ? 1 : 0];
+        for (const el of boxes) {
+            const b = el.getBoundingClientRect();
+            if (!b.width || !b.height || b.right <= 0 || b.bottom <= 0 ||
+                    b.left >= innerWidth || b.top >= innerHeight ||
+                    (b.width > innerWidth * .65 && b.height > innerHeight * .65)) continue;
+            if (data.length >= 516) { data[2] = 0; break; }
+            data.push(Math.floor(b.left), Math.floor(b.top), Math.ceil(b.right), Math.ceil(b.bottom));
+        }
+        const json = JSON.stringify(data);
+        if (json !== last) { last = json; port.postMessage(json); }
+    }
+    window.addEventListener("message", event => {
+        if (event.data !== "holst-tab-layout" || !event.ports || !event.ports.length) return;
+        if (port) port.close();
+        port = event.ports[0];
+        last = "";
+        report();
+    });
+    window.addEventListener("resize", queueLayout);
+    document.addEventListener("transitionend", queueLayout, true);
+    document.addEventListener("animationend", queueLayout, true);
     function render() {
+        queueLayout();
         const present = !!panels();
         root.toggleAttribute("data-pm-folded", present && folded && mode !== 0);
         root.toggleAttribute("data-pm-hide-zoom", present && !showZoom);
@@ -108,6 +172,12 @@
         if (!queued) { queued = true; setTimeout(refresh, 40); }
     });
     watch.observe(document.body, {subtree:true, childList:true});
+    const visibility = new MutationObserver(changes => {
+        if (!port) return;
+        if (changes.some(c => c.target.closest(".board-ui-panels-container, [role=toolbar], [role=menu], [role=dialog]")))
+            queueLayout();
+    });
+    visibility.observe(document.body, {subtree:true, attributes:true, attributeFilter:["hidden", "class", "style", "aria-expanded"]});
     window.__pmToolsPanels = {
         configure(next, zoom) {
             if (mode !== next) folded = next !== 0;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.pmtools.holst" android:versionCode="9" android:versionName="1.3.5">
+    package="ru.pmtools.holst" android:versionCode="10" android:versionName="1.4.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Холст" android:icon="@mipmap/launcher"
@@ -18,13 +18,21 @@
                 <data android:pathPrefix="/board/" />
                 <data android:pathPrefix="/share/b/" />
                 <data android:pathPrefix="/invite/" />
+                <data android:path="/" />
+                <data android:pathPrefix="/workspace/" />
+                <data android:pathPrefix="/space/" />
+                <data android:pathPrefix="/workspaces/" />
+                <data android:pathPrefix="/spaces/" />
             </intent-filter>
-            <intent-filter>
+        </activity>
+        <activity-alias android:name=".ShareHolst" android:label="Открыть в Холсте"
+            android:targetActivity="ru.pmtools.holsttablet.HolstActivity" android:exported="true">
+            <intent-filter android:label="Открыть в Холсте">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <activity-alias android:name=".LauncherHolst" android:icon="@mipmap/holst"
             android:targetActivity="ru.pmtools.holsttablet.HolstActivity" android:enabled="false" android:exported="true">
             <intent-filter>

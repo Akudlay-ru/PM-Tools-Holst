@@ -66,17 +66,34 @@ public class BoardTabsTest {
         expect(reveal(300, 450, 200, 265) == 265);
         expect(reveal(0, 150, 200, 265) == 0);
         expect(reveal(100, 268, 120, 0) == 100);
-        Span left = new Span(1000, MIN);
-        left.exclude(470, 530);
-        expect(left.start == 0 && left.end == 470);
-        Span right = new Span(1000, MAX);
-        right.exclude(470, 530);
-        right.exclude(900, 1010);
-        expect(right.start == 530 && right.end == 900);
-        Span buttons = new Span(800, CENTER);
-        buttons.exclude(-10, 64);
-        buttons.exclude(680, 820);
-        expect(buttons.start == 64 && buttons.end == 680);
+        expect(rotation(LEFT) == -90 && rotation(RIGHT) == 90 && rotation(TOP) == 0);
+        java.util.ArrayList<int[]> obstacles = new java.util.ArrayList<>();
+        obstacles.add(new int[]{8,8,440,56});
+        obstacles.add(new int[]{480,8,1200,56});
+        obstacles.add(new int[]{8,72,60,650});
+        obstacles.add(new int[]{900,740,1190,800});
+        obstacles.add(new int[]{590,0,610,22});
+        for (int side : new int[]{TOP, BOTTOM, LEFT, RIGHT}) {
+            for (int alignment : new int[]{MIN,CENTER,MAX}) {
+                int[] p = placement(1200,800,side,alignment,48,8,600,184,obstacles);
+                expect(p != null && p[0] >= 8 && p[1] >= 8 && p[0]+p[2] <= 1192 && p[1]+p[3] <= 792);
+                for (int[] rect : obstacles)
+                    expect(p[0]+p[2]+8 <= rect[0] || p[1]+p[3]+8 <= rect[1] ||
+                        p[0] >= rect[2]+8 || p[1] >= rect[3]+8);
+            }
+        }
+        expect(placement(140,90,TOP,MIN,48,8,600,184,obstacles) == null);
+        obstacles.clear();
+        obstacles.add(new int[]{0,0,100,800});
+        obstacles.add(new int[]{870,0,1200,800});
+        int[] middle = placement(1200,800,TOP,CENTER,48,8,1000,184,obstacles);
+        expect(middle[0] == 108 && middle[2] == 754);
+        obstacles.clear();
+        for (int side : new int[]{TOP,BOTTOM,LEFT,RIGHT}) {
+            int[] p = placement(600,600,side,MAX,48,8,244,184,obstacles);
+            expect(p[vertical(side) ? 1 : 0] == 348);
+            expect(p[vertical(side) ? 0 : 1] == (side == TOP || side == LEFT ? 8 : 544));
+        }
         expect(!captionControl(800, 0, 800) && !captionControl(800, 330, 470));
         expect(captionControl(800, 0, 60) && captionControl(800, 620, 800));
         System.out.println("Passed " + checks + " tab, placement and window checks");

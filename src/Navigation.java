@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.Locale;
 
 final class Navigation {
+    static final String HOME = "https://app.holst.so/";
     enum Route { HOLST, BROWSER, BLOCK }
 
     static Route route(String link) {
@@ -36,6 +37,72 @@ final class Navigation {
         if (text.length() > 8192 || !text.regionMatches(true, 0, "https://app.holst.so/", 0, 21))
             return "";
         return Boards.normalize(text);
+    }
+
+    static boolean workspace(String link) {
+        if (route(link) != Route.HOLST) return false;
+        String path = URI.create(link).getRawPath();
+        return path.isEmpty() || path.equals("/") ||
+            path.matches("/(?:workspace|space)s?(?:/[a-zA-Z0-9_-]+){0,8}/?");
+    }
+
+    static String sharedWorkspace(String input, boolean shared) {
+        if (input == null || input.length() > 16384) return "";
+        String[] parts = shared ? input.trim().split("\\s+") : new String[]{input.trim()};
+        for (String part : parts) {
+            if (!workspace(part)) continue;
+            URI u = URI.create(part);
+            if (u.getRawQuery() == null && u.getRawFragment() == null)
+                return u.getRawPath().isEmpty() ? HOME : part;
+        }
+        return "";
+    }
+
+    // Only the site's own Yandex sign-in link may start this top-level flow.
+    static boolean startYandex(String link) {
+        if (route(link) != Route.BROWSER) return false;
+        URI u = URI.create(link);
+        if (!"https".equalsIgnoreCase(u.getScheme()) || !"oauth.yandex.ru".equalsIgnoreCase(u.getRawAuthority())
+                || !"/authorize".equals(u.getRawPath()) || u.getRawQuery() == null) return false;
+        boolean found = false;
+        for (String pair : u.getRawQuery().split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq < 0 || !pair.substring(0, eq).equals("redirect_uri")) continue;
+            if (found) return false;
+            try {
+                String dest = java.net.URLDecoder.decode(pair.substring(eq+1), "UTF-8");
+                if (!(HOME + "social-auth/yandex-oauth2").equals(dest)) return false;
+                found = true;
+            } catch (java.io.UnsupportedEncodingException | IllegalArgumentException bad) { return false; }
+        }
+        return found;
+    }
+
+    static boolean yandexPage(String link) {
+        if (route(link) != Route.BROWSER) return false;
+        URI u = URI.create(link);
+        return "https".equalsIgnoreCase(u.getScheme()) && u.getPort() == -1 &&
+            u.getHost().toLowerCase(Locale.ROOT).matches("(passport|oauth|id)\\.yandex\\.(ru|com|com\\.tr|kz|by)");
+    }
+
+    static final class Login {
+        private boolean signingIn;
+        private String target;
+        boolean active() { return signingIn; }
+        void begin(String opened) {
+            signingIn = true;
+            target = incoming(opened, false);
+        }
+        void reset() { signingIn = false; target = null; }
+        // Never replay the callback. Let Holst finish before opening a pending board once.
+        String landed(String location) {
+            if (!signingIn || route(location) != Route.HOLST) return "";
+            URI uri = URI.create(location);
+            if (uri.getRawPath().startsWith("/social-auth/")) return "";
+            String next = workspace(location) ? target : "";
+            reset();
+            return next;
+        }
     }
 
     // Only keep the board path. Workspace, login and invite pages are transient.

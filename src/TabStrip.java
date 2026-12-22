@@ -2,14 +2,15 @@ package ru.pmtools.holsttablet;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import org.json.JSONArray;
+import org.json.JSONException;
+import java.util.ArrayList;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -18,7 +19,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.util.Collections;
 import java.util.function.IntConsumer;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -30,23 +30,26 @@ final class TabStrip extends FrameLayout {
     private final View home, add;
     private final IntConsumer select, close;
     private final LinearLayout cells;
-    private final FrameLayout stage;
+    private final ArrayList<Rect> system = new ArrayList<>();
+    private final ArrayList<Rect> tools = new ArrayList<>();
+    private int pageWidth, pageHeight;
+    private Boards catalog;
+    private BoardTabs tabs;
+    private boolean enabled, board, dark, swipe;
     private FrameLayout scroll;
     private View active;
     private int edge = -1, alignment;
     private boolean vertical, reveal;
-    private Runnable swipe;
-    private float downX, downY;
-    private boolean tracking;
 
-    TabStrip(TabletUi ui, FrameLayout stage, Runnable list, Runnable create,
+    TabStrip(TabletUi ui, Runnable list, Runnable create,
             IntConsumer select, IntConsumer close) {
         super(ui);
         this.ui = ui;
-        this.stage = stage;
         this.select = select;
         this.close = close;
-        setBackgroundColor(0xfffafbfd);
+        setElevation(ui.dp(3));
+        setClickable(true);
+        setClipToOutline(true);
         setVisibility(GONE);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         home = tool(true, "Мои доски", list);
@@ -54,12 +57,8 @@ final class TabStrip extends FrameLayout {
         addView(home);
         addView(add);
         cells = ui.line(false);
-        cells.setDividerDrawable(new ColorDrawable(0xffdce2ed) {
-            @Override public int getIntrinsicWidth() { return ui.dp(1); }
-            @Override public int getIntrinsicHeight() { return ui.dp(1); }
-        });
-        cells.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING |
-            LinearLayout.SHOW_DIVIDER_MIDDLE | LinearLayout.SHOW_DIVIDER_END);
+        cells.setGravity(Gravity.CENTER);
+        paintPanel();
         ui.root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r-l != or-ol || b-t != ob-ot) {
                 resize();
@@ -75,7 +74,7 @@ final class TabStrip extends FrameLayout {
                 c.translate(getWidth()/2f, getHeight()/2f);
                 c.scale(ui.dp(20)/20f, ui.dp(20)/20f);
                 pen.setStyle(Paint.Style.STROKE);
-                pen.setColor(TabletUi.MUTED);
+                pen.setColor(dark ? 0xffe6e6ec : 0xff303751);
                 pen.setStrokeCap(Paint.Cap.ROUND);
                 pen.setStrokeWidth(1.65f);
                 if (house) {
@@ -94,7 +93,9 @@ final class TabStrip extends FrameLayout {
     }
 
     void show(Boards boards, BoardTabs tabs, boolean enabled, int position, int align) {
-        boolean visible = enabled && tabs.size() > 0;
+        catalog = boards;
+        this.tabs = tabs;
+        this.enabled = enabled && tabs.size() > 0;
         if (edge != position) {
             setPadding(0, 0, 0, 0);
             if (scroll != null) {
@@ -112,10 +113,10 @@ final class TabStrip extends FrameLayout {
             addView(scroll);
         }
         alignment = align;
-        setVisibility(visible ? VISIBLE : GONE);
+        paintPanel();
         cells.removeAllViews();
         active = null;
-        if (visible) {
+        if (this.enabled) {
             for (int t = 0; t < tabs.size(); t++) {
                 int i = tabs.index(t);
                 addTab(i, boards.items.get(i).name, i == boards.selected);
@@ -127,166 +128,167 @@ final class TabStrip extends FrameLayout {
         ui.root.requestApplyInsets();
     }
 
+    private void paintPanel() {
+        GradientDrawable bg = ui.box(dark ? 0xff252527 : Color.WHITE, 11);
+        bg.setStroke(Math.max(1, ui.dp(1)), dark ? 0xff424246 : 0xffdce0e8);
+        setBackground(bg);
+        home.invalidate();
+        add.invalidate();
+    }
+
+    // Rotate the label inside a normally measured touch target. The close
+    // button, scroll direction and accessibility hit boxes stay upright.
+    private View rotated(TextView label) {
+        FrameLayout host = new FrameLayout(ui) {
+            @Override protected void onMeasure(int width, int height) {
+                int w = MeasureSpec.getSize(width), h = MeasureSpec.getSize(height);
+                setMeasuredDimension(w,h);
+                label.measure(MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY));
+            }
+            @Override protected void onLayout(boolean change, int l, int t, int r, int b) {
+                int w = r-l, h = b-t, x = (w-h)/2, y = (h-w)/2;
+                label.layout(x, y, x+h, y+w);
+            }
+        };
+        label.setRotation(BoardTabs.rotation(edge));
+        host.addView(label);
+        return host;
+    }
+
     private void addTab(int index, String title, boolean selected) {
-        LinearLayout cell = ui.line(false);
-        cell.setBackgroundColor(selected ? TabletUi.SOFT : Color.TRANSPARENT);
-        TextView name = ui.label(title, 14, selected ? TabletUi.BLUE : TabletUi.MUTED, selected);
-        name.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-        name.setMaxLines(vertical ? 2 : 1);
+        LinearLayout cell = ui.line(vertical);
+        cell.setGravity(Gravity.CENTER);
+        if (selected) cell.setBackground(ui.box(dark ? 0xff393956 : 0xffe9ebff, 7));
+        int ink = selected ? (dark ? 0xffc7caff : 0xff403bef) : (dark ? 0xffe9e9ee : 0xff373f56);
+        TextView name = ui.label(title, 14, ink, selected);
+        name.setGravity(Gravity.CENTER);
+        name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(ui.dp(12), 0, selected ? 0 : ui.dp(12), 0);
+        name.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         name.setSelected(selected);
         name.setTooltipText(title);
         name.setContentDescription(title + (selected ? ", текущая вкладка" : ", вкладка"));
         ui.action(name, Color.TRANSPARENT, () -> select.accept(index));
-        cell.addView(name, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
+        cell.addView(vertical ? rotated(name) : name,
+            new LinearLayout.LayoutParams(vertical ? MATCH_PARENT : 0, vertical ? 0 : MATCH_PARENT, 1));
         if (selected) {
             active = cell;
-            View x = ui.icon("close", "Закрыть вкладку " + title, () -> close.accept(index));
-            x.setBackgroundColor(Color.TRANSPARENT);
+            TextView x = ui.label("×", 21, ink, false);
+            x.setGravity(Gravity.CENTER);
+            x.setContentDescription("Закрыть вкладку " + title);
             x.setTooltipText("Закрыть вкладку");
-            cell.addView(x, ui.dp(40), ui.dp(44));
+            ui.action(x, Color.TRANSPARENT, () -> close.accept(index));
+            cell.addView(x, vertical ? MATCH_PARENT : ui.dp(36), vertical ? ui.dp(36) : MATCH_PARENT);
         }
-        cells.addView(cell, vertical ? MATCH_PARENT : ui.dp(selected ? 168 : 136),
-            vertical ? ui.dp(56) : MATCH_PARENT);
+        int size = ui.dp(selected ? 162 : 124);
+        cells.addView(cell, vertical ? MATCH_PARENT : size, vertical ? size : MATCH_PARENT);
     }
 
-    boolean atTop() { return getVisibility() == VISIBLE && edge == BoardTabs.TOP; }
+    boolean atTop() { return enabled && edge == BoardTabs.TOP; }
 
-    // Keep controls clear of the actual camera and caption buttons, without
-    // padding the entire canvas. All rectangles are in window coordinates.
-    void avoidObstructions(WindowInsets insets, boolean merge, Insets outer) {
-        if (getVisibility() != VISIBLE) return;
-        int w = ui.root.getWidth(), h = ui.root.getHeight();
-        if (w == 0 || h == 0) return;
-        Rect band = new Rect(outer.left, outer.top, w - outer.right, h - outer.bottom);
-        if (vertical) {
-            if (edge == BoardTabs.LEFT) band.right = band.left + getLayoutParams().width;
-            else band.left = band.right - getLayoutParams().width;
-        } else {
-            if (edge == BoardTabs.TOP) band.bottom = band.top + getLayoutParams().height;
-            else band.top = band.bottom - getLayoutParams().height;
-        }
-        int length = vertical ? band.height() : band.width();
-        BoardTabs.Span span = new BoardTabs.Span(length, alignment);
+    void clearPage() {
+        board = false;
+        tools.clear();
+        setVisibility(GONE);
+    }
+
+    void geometry(String message) {
+        if (message == null || message.length() > 8192) return;
+        try {
+            JSONArray a = new JSONArray(message);
+            if (a.length() < 4 || a.length() > 516 || a.length()%4 != 0) return;
+            int w = a.getInt(0), h = a.getInt(1);
+            if (w < 1 || h < 1 || w > 32768 || h > 32768) return;
+            ArrayList<Rect> next = new ArrayList<>();
+            for (int i = 4; i < a.length(); i += 4) {
+                Rect rect = new Rect(a.getInt(i),a.getInt(i+1),a.getInt(i+2),a.getInt(i+3));
+                if (rect.intersect(0,0,w,h)) next.add(rect);
+            }
+            boolean theme = a.getInt(3) == 1;
+            board = a.getInt(2) == 1;
+            pageWidth = w;
+            pageHeight = h;
+            tools.clear();
+            tools.addAll(next);
+            if (theme != dark && catalog != null) {
+                dark = theme;
+                show(catalog, tabs, enabled, edge, alignment);
+            } else resize();
+        } catch (JSONException invalid) { clearPage(); }
+    }
+
+    void avoidObstructions(WindowInsets insets, boolean merge) {
+        system.clear();
         if (insets.getDisplayCutout() != null)
-            for (Rect r : insets.getDisplayCutout().getBoundingRects()) avoid(band, span, r);
+            for (Rect r : insets.getDisplayCutout().getBoundingRects()) system.add(new Rect(r));
         if (Build.VERSION.SDK_INT >= 35 && merge)
             for (Rect r : insets.getBoundingRects(WindowInsets.Type.captionBar()))
-                if (r.width() < w) avoid(band, span, r);
-        if (span.end - span.start < ui.dp(120)) span = new BoardTabs.Span(length, alignment);
-        if (vertical) setPadding(0, span.start, 0, length - span.end);
-        else setPadding(span.start, 0, length - span.end, 0);
+                if (r.width() < ui.root.getWidth()) system.add(new Rect(r));
+        resize();
     }
 
-    private void avoid(Rect band, BoardTabs.Span span, Rect r) {
-        if (!Rect.intersects(band, r)) return;
-        int start = vertical ? r.top - band.top : r.left - band.left;
-        int end = vertical ? r.bottom - band.top : r.right - band.left;
-        span.exclude(start - ui.dp(4), end + ui.dp(4));
+    void reserveGesture(boolean reserve) {
+        swipe = reserve;
+        resize();
     }
 
     private void resize() {
-        if (edge < 0) return;
-        int width = ui.root.getWidth();
-        int size = vertical ? Math.max(ui.dp(96), Math.min(ui.dp(148), width / 4)) : ui.dp(48);
-        int side = edge == BoardTabs.LEFT ? Gravity.LEFT : edge == BoardTabs.RIGHT ? Gravity.RIGHT
-            : edge == BoardTabs.BOTTOM ? Gravity.BOTTOM : Gravity.TOP;
-        setLayoutParams(new LayoutParams(vertical ? size : MATCH_PARENT, vertical ? MATCH_PARENT : size, side));
-        int gap = getVisibility() == VISIBLE ? size : 0;
-        LayoutParams board = (LayoutParams)stage.getLayoutParams();
-        board.setMargins(edge == BoardTabs.LEFT ? gap : 0, edge == BoardTabs.TOP ? gap : 0,
-            edge == BoardTabs.RIGHT ? gap : 0, edge == BoardTabs.BOTTOM ? gap : 0);
-        stage.setLayoutParams(board);
-        updateEdge();
-        reveal = true;
-    }
-
-    void setSwipe(Runnable action) {
-        swipe = action;
-        updateEdge();
-    }
-
-    private Rect gestureArea() {
-        int mid = getHeight()/2;
-        return new Rect(0, Math.max(0, mid-ui.dp(94)), ui.dp(22), Math.min(getHeight(), mid+ui.dp(94)));
-    }
-
-    private void updateEdge() {
-        if (Build.VERSION.SDK_INT >= 29) {
-            boolean enabled = edge == BoardTabs.LEFT && swipe != null && isShown();
-            setSystemGestureExclusionRects(enabled ? Collections.singletonList(gestureArea())
-                : Collections.emptyList());
+        if (!enabled || !board || catalog == null) { setVisibility(GONE); return; }
+        int left = ui.root.getPaddingLeft(), top = ui.root.getPaddingTop();
+        int w = ui.root.getWidth() - left - ui.root.getPaddingRight();
+        int h = ui.root.getHeight() - top - ui.root.getPaddingBottom();
+        if (w <= 0 || h <= 0) return;
+        ArrayList<int[]> obstacles = new ArrayList<>();
+        for (Rect r : system) obstacles.add(new int[]{r.left-left, r.top-top, r.right-left, r.bottom-top});
+        float sx = (float)w/pageWidth, sy = (float)h/pageHeight;
+        for (Rect r : tools) obstacles.add(new int[]{(int)(sx*r.left), (int)(sy*r.top),
+            (int)Math.ceil(sx*r.right), (int)Math.ceil(sy*r.bottom)});
+        if (swipe) obstacles.add(new int[]{0,h/2-ui.dp(94),ui.dp(22),h/2+ui.dp(94)});
+        int desired = ui.dp(92+162) + Math.max(0,cells.getChildCount()-1)*ui.dp(124);
+        int[] p = BoardTabs.placement(w,h,edge,alignment,ui.dp(48),ui.dp(8),desired,ui.dp(178),obstacles);
+        if (p == null) { setVisibility(GONE); return; }
+        LayoutParams lp = (LayoutParams)getLayoutParams();
+        if (lp == null || lp.width != p[2] || lp.height != p[3] || lp.leftMargin != p[0] || lp.topMargin != p[1]) {
+            lp = new LayoutParams(p[2],p[3],Gravity.LEFT | Gravity.TOP);
+            lp.leftMargin = p[0];
+            lp.topMargin = p[1];
+            setLayoutParams(lp);
+            reveal = true;
         }
-    }
-
-    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        updateEdge();
-    }
-
-    @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            downX = event.getX();
-            downY = event.getY();
-            tracking = edge == BoardTabs.LEFT && swipe != null &&
-                gestureArea().contains((int)downX, (int)downY);
-        }
-        if (!tracking) return super.dispatchTouchEvent(event);
-        if (action == MotionEvent.ACTION_UP) {
-            float dx = event.getX()-downX, dy = Math.abs(event.getY()-downY);
-            tracking = false;
-            if (swipe != null && dx > ui.dp(40) && dx > 1.4f*dy) {
-                MotionEvent cancel = MotionEvent.obtain(event);
-                cancel.setAction(MotionEvent.ACTION_CANCEL);
-                super.dispatchTouchEvent(cancel);
-                cancel.recycle();
-                swipe.run();
-                return true;
-            }
-        } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
-            tracking = false;
-        }
-        return super.dispatchTouchEvent(event) || tracking;
+        setVisibility(VISIBLE);
     }
 
     @Override protected void onMeasure(int w, int h) {
         int width = MeasureSpec.getSize(w), height = MeasureSpec.getSize(h);
         setMeasuredDimension(width, height);
-        int length = Math.max(0, vertical ? height - getPaddingTop() - getPaddingBottom()
-            : width - getPaddingLeft() - getPaddingRight());
-        int size = Math.min(ui.dp(48), length / 4);
-        int content = (cells.getChildCount()+1)*ui.dp(1);
+        int inset = ui.dp(4), size = ui.dp(42);
+        int viewport = Math.max(0, (vertical ? height : width) - 2*inset - 2*size);
         for (int i = 0; i < cells.getChildCount(); i++) {
             View cell = cells.getChildAt(i);
             ViewGroup.LayoutParams p = cell.getLayoutParams();
-            if (!vertical) {
-                int wanted = ui.dp(cell == active ? 168 : 136);
-                int limit = Math.max(ui.dp(88), length - 2*size - 2*ui.dp(1));
-                if (p.width != Math.min(wanted, limit)) {
-                    p.width = Math.min(wanted, limit);
-                    cell.forceLayout();
-                    cells.forceLayout();
-                    scroll.forceLayout();
-                }
+            int target = Math.min(ui.dp(cell == active ? 162 : 124), viewport);
+            if ((vertical ? p.height : p.width) != target) {
+                if (vertical) p.height = target;
+                else p.width = target;
+                cell.forceLayout();
+                cells.forceLayout();
+                scroll.forceLayout();
             }
-            content += vertical ? p.height : p.width;
         }
-        int viewport = Math.min(length - 2*size, content);
-        int start = BoardTabs.offset(length, viewport + 2*size, alignment);
-        place(home, start, size, width, height);
-        place(scroll, start + size, viewport, width, height);
-        place(add, start + size + viewport, size, width, height);
+        place(home, inset, size, width, height);
+        place(scroll, inset+size, viewport, width, height);
+        place(add, inset+size+viewport, size, width, height);
     }
 
     private void place(View child, int start, int size, int width, int height) {
         LayoutParams p = (LayoutParams)child.getLayoutParams();
-        p.leftMargin = vertical ? 0 : start;
-        p.topMargin = vertical ? start : 0;
+        int inset = ui.dp(4);
+        p.leftMargin = vertical ? inset : start;
+        p.topMargin = vertical ? start : inset;
         p.gravity = Gravity.TOP | Gravity.LEFT;
-        int w = vertical ? width : size;
-        int h = vertical ? size : height;
+        int w = vertical ? Math.max(0,width-2*inset) : size;
+        int h = vertical ? size : Math.max(0,height-2*inset);
         if (child == scroll && (child.getMeasuredWidth() != w || child.getMeasuredHeight() != h))
             reveal = true;
         child.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),

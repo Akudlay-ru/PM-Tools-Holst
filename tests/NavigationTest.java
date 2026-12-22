@@ -65,6 +65,38 @@ public class NavigationTest {
         Boards other = new Boards();
         other.put(-1, "Site", "https://example.org");
         expect(restore(other, "") == -1);
+        String authorize = "https://oauth.yandex.ru/authorize?redirect_uri=" +
+                "https%3A%2F%2Fapp.holst.so%2Fsocial-auth%2Fyandex-oauth2";
+        expect(startYandex(authorize));
+        expect(!startYandex(authorize + "&redirect_uri=https://example.org"));
+        expect(!startYandex(authorize.replace("app.holst.so","example.org")));
+        expect(!startYandex(authorize.replace("https:", "http:")));
+        expect(!startYandex(authorize.replace("oauth.yandex.ru", "oauth.yandex.ru.example.org")));
+        expect(!startYandex("https://oauth.yandex.ru/authorize"));
+        expect(yandexPage("https://passport.yandex.ru/auth"));
+        expect(!yandexPage("https://passport.yandex.ru:444/auth"));
+        expect(!yandexPage("https://accounts.google.com/"));
+        expect(!yandexPage("http://id.yandex.ru/"));
+        expect(!yandexPage("https://passport.yandex.ru@example.org/"));
+        String space = HOME + "workspace/demo";
+        expect(sharedWorkspace("Title " + space, true).equals(space));
+        expect(sharedWorkspace(HOME, false).equals(HOME));
+        expect(sharedWorkspace(HOME + "?code=ignored", false).isEmpty());
+        expect(sharedWorkspace(HOME + "social-auth/yandex-oauth2", true).isEmpty());
+        expect(!workspace("https://example.org/workspace/demo"));
+        Login flow = new Login();
+        flow.begin(link);
+        expect(flow.landed("https://passport.yandex.ru/auth").isEmpty() && flow.active());
+        expect(flow.landed(HOME + "social-auth/yandex-oauth2").isEmpty() && flow.active());
+        expect(flow.landed(space).equals(link) && !flow.active());
+        expect(flow.landed(space).isEmpty());
+        flow.begin(link);
+        expect(flow.landed(link).isEmpty() && !flow.active());
+        flow.begin(HOME);
+        expect(flow.landed(space).isEmpty() && !flow.active());
+        flow.begin(link);
+        flow.reset();
+        expect(flow.landed(HOME).isEmpty());
         System.out.println("Passed " + checks + " navigation checks");
     }
 }

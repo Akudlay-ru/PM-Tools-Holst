@@ -11,6 +11,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.net.Uri;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,6 +26,8 @@ final class TabletScreen {
     private final Window window;
     private final TabStrip strip;
     private final String panels;
+    private WebMessagePort channel;
+    private int generation;
     boolean nav, status, zoom;
     int tools;
     private boolean tracking;
@@ -70,7 +75,7 @@ final class TabletScreen {
                     types |= WindowInsets.Type.captionBar();
                 Insets padding = insets.getInsets(types);
                 view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
-                strip.avoidObstructions(insets, merge, padding);
+                strip.avoidObstructions(insets, merge);
                 return WindowInsets.CONSUMED;
             });
         } else {
@@ -125,17 +130,39 @@ final class TabletScreen {
         return new Rect(0, Math.max(0, mid-ui.dp(94)), ui.dp(22), Math.min(web.getHeight(), mid+ui.dp(94)));
     }
 
+    void detach() {
+        generation++;
+        if (channel != null) channel.close();
+        channel = null;
+        strip.clearPage();
+    }
+
     void install(WebView web) {
         tracking = false;
-        strip.setSwipe(null);
         if (web == null) return;
         boolean holst = Navigation.route(web.getUrl()) == Navigation.Route.HOLST;
-        if (holst && tools == 2) strip.setSwipe(() -> reveal(web));
+        strip.reserveGesture(holst && tools == 2);
         if (Build.VERSION.SDK_INT >= 29) {
             web.setSystemGestureExclusionRects(holst && tools != 0
                 ? Collections.singletonList(edge(web)) : Collections.emptyList());
         }
-        if (holst && !panels.isEmpty()) web.evaluateJavascript(panels + "(" + tools + "," + zoom + ");", null);
+        if (!holst || panels.isEmpty()) { detach(); return; }
+        int ticket = ++generation;
+        web.evaluateJavascript(panels + "(" + tools + "," + zoom + ");", ignored -> {
+            if (ticket != generation || Navigation.route(web.getUrl()) != Navigation.Route.HOLST) return;
+            if (channel != null) channel.close();
+            WebMessagePort[] pair = web.createWebMessageChannel();
+            channel = pair[0];
+            channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override public void onMessage(WebMessagePort from, WebMessage message) {
+                    if (ticket == generation && channel != null &&
+                            Navigation.route(web.getUrl()) == Navigation.Route.HOLST)
+                        strip.geometry(message.getData());
+                }
+            });
+            web.postWebMessage(new WebMessage("holst-tab-layout", new WebMessagePort[]{pair[1]}),
+                Uri.parse("https://app.holst.so"));
+        });
     }
 
     private void reveal(WebView web) {

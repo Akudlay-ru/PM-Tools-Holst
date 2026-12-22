@@ -59,10 +59,39 @@ menu.innerHTML='<div role="menuitem">MCP / Connect AI agent</div>';
 document.body.appendChild(menu);
 setTimeout(()=>{
     check(!!menu.querySelector('#pm-settings'));
-    q('.board-ui-panels-container').remove();
-    boot(1,true);
-    check(q('#pm-tab').hidden);
-    document.title = 'PASSED-'+n;
+    let state;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = e => { state = JSON.parse(e.data); };
+    window.postMessage("holst-tab-layout", "*", [channel.port2]);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    (async () => {
+        await wait(100);
+        check(state && state[2] === 0);
+        menu.remove();
+        const tools = q('.board-ui-panels-container > button');
+        tools.style.cssText="position:fixed;left:8px;top:10px;width:62px;height:340px;background:#242426";
+        await wait(120);
+        check(state[0] === innerWidth && state[1] === innerHeight);
+        check(state[2] === 1 && state[3] === 1);
+        check(state.slice(4,8).join() === '8,10,70,350');
+        check(state.every(Number.isFinite));
+        tools.style.left='100px';
+        await wait(100);
+        check(state[4] === 100);
+        boot(1,true);
+        await wait(100);
+        check(state[2] === 1 && state.length === 8 && state[4] === 0);
+        boot(2,true);
+        await wait(100);
+        check(state[2] === 1 && state.length === 4);
+        q('.board-ui-panels-container').remove();
+        q('.boardContainer').remove();
+        boot(1,true);
+        await wait(100);
+        check(q('#pm-tab').hidden);
+        check(state[2] === 0);
+        document.title = 'PASSED-'+n;
+    })();
 },350);
 </script>""".replace("__SCRIPT__", script)
 
@@ -71,9 +100,9 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
     page.write_text(html, encoding="utf-8")
     result = subprocess.run([browser, "--headless", "--no-first-run",
         "--disable-background-networking", "--user-data-dir=" + str(Path(work) / "profile"),
-        "--window-size=1280,800", "--virtual-time-budget=1500", "--dump-dom", page.as_uri()],
+        "--window-size=1280,800", "--virtual-time-budget=3500", "--dump-dom", page.as_uri()],
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-21":
+    if title != "PASSED-30":
         raise SystemExit(1)

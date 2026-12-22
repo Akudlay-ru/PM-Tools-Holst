@@ -65,22 +65,51 @@ final class BoardTabs {
         return width > 0 && right > left && (right <= width/2 || left >= width/2);
     }
 
-    static final class Span {
-        int start, end;
-        final int alignment;
+    // Rectangles use window coordinates. Project each edge into a common
+    // length/depth system and try the gaps beside tools before moving inward.
+    static int rotation(int edge) { return edge == LEFT ? -90 : edge == RIGHT ? 90 : 0; }
 
-        Span(int length, int alignment) {
-            end = Math.max(0, length);
-            this.alignment = alignment;
+    static int[] placement(int w, int h, int edge, int align, int thickness, int gap,
+            int desired, int minimum, ArrayList<int[]> obstacles) {
+        boolean column = vertical(edge), reverse = edge == BOTTOM || edge == RIGHT;
+        int length = column ? h : w, depth = column ? w : h;
+        if (depth < thickness + 2*gap || length < minimum + 2*gap) return null;
+        ArrayList<int[]> boxes = new ArrayList<>();
+        java.util.TreeSet<Integer> rows = new java.util.TreeSet<>();
+        rows.add(gap);
+        for (int[] rect : obstacles) {
+            int a = rect[column ? 1 : 0], b = rect[column ? 3 : 2];
+            int top = rect[column ? 0 : 1], end = rect[column ? 2 : 3];
+            if (reverse) { int prev = top; top = depth-end; end = depth-prev; }
+            if (a >= length || b <= 0 || top >= depth || end <= 0) continue;
+            boxes.add(new int[]{a-gap, b+gap, top-gap, end+gap});
+            if (end > 0 && end <= depth/2) rows.add(end+gap);
         }
-
-        void exclude(int left, int right) {
-            if (right <= start || left >= end || left >= right) return;
-            int before = left - start, after = end - right;
-            if (before > after || (before == after && alignment != MAX))
-                end = Math.max(start, left);
-            else start = Math.min(end, right);
+        boxes.sort((a,b) -> Integer.compare(a[0], b[0]));
+        int[] best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (int row : rows) {
+            if (row+thickness+gap > depth) break;
+            int start = gap;
+            for (int i = 0; i <= boxes.size(); i++) {
+                int[] block = i == boxes.size() ? null : boxes.get(i);
+                if (block != null && (block[2] >= row+thickness || block[3] <= row)) continue;
+                int finish = block == null ? length-gap : Math.min(length-gap, block[0]);
+                int size = Math.min(desired, finish-start);
+                if (size >= minimum) {
+                    int ideal = gap + offset(length-2*gap, size, align);
+                    int pos = Math.max(start, Math.min(ideal, finish-size));
+                    int cross = reverse ? depth-row-thickness : row;
+                    int score = 4*size - 3*row - Math.abs(pos-ideal);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = column ? new int[]{cross,pos,thickness,size} : new int[]{pos,cross,size,thickness};
+                    }
+                }
+                if (block != null) start = Math.max(start, block[1]);
+            }
         }
+        return best;
     }
 
     static int offset(int available, int used, int alignment) {
