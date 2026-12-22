@@ -20,6 +20,31 @@ final class Navigation {
         return Route.BLOCK;
     }
 
+    // VIEW accepts only a complete Holst URL. Share sheets may include a title.
+    static String incoming(String input, boolean shared) {
+        if (input == null || input.length() > 16384) return "";
+        String text = input.trim();
+        if (!shared) return boardUrl(text);
+        for (String token : text.split("\\s+")) {
+            String url = boardUrl(token);
+            if (!url.isEmpty()) return url;
+        }
+        return "";
+    }
+
+    private static String boardUrl(String text) {
+        if (text.length() > 8192 || !text.regionMatches(true, 0, "https://app.holst.so/", 0, 21))
+            return "";
+        return Boards.normalize(text);
+    }
+
+    static int accept(Boards boards, String url) {
+        for (int i = 0; i < boards.items.size(); i++)
+            if (boards.items.get(i).url.equals(url)) return i;
+        boards.put(-1, "Доска " + (boards.items.size()+1), url);
+        return boards.selected;
+    }
+
     static boolean identityProvider(String link) {
         if (route(link) != Route.BROWSER) return false;
         String host = URI.create(link).getHost().toLowerCase(Locale.ROOT);

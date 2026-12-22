@@ -1,7 +1,12 @@
 package ru.pmtools.holsttablet;
 
 import android.annotation.SuppressLint;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -132,8 +137,10 @@ public final class HolstActivity extends TabletUi {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
         immersive();
-        if (prefs.getBoolean("resume", true)) openCurrent();
-        else showList();
+        if (state != null || !receive(getIntent())) {
+            if (prefs.getBoolean("resume", true)) openCurrent();
+            else showList();
+        }
         if (!prefs.getBoolean("shown", false) && mode == Mode.BOARD && boards.current() != null) {
             hint.setVisibility(View.VISIBLE);
             hint.setOnClickListener(v -> showList());
@@ -142,6 +149,63 @@ public final class HolstActivity extends TabletUi {
                     () -> hint.setVisibility(View.GONE)).start();
                 prefs.edit().putBoolean("shown", true).apply();
             }, 5500);
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receive(intent);
+    }
+
+    private boolean receive(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
+            return false;
+        String action = intent.getAction();
+        boolean share = Intent.ACTION_SEND.equals(action);
+        if (!share && !Intent.ACTION_VIEW.equals(action)) return false;
+        CharSequence value = null;
+        try {
+            if (!share) value = intent.getDataString();
+            else if ("text/plain".equals(intent.getType())) value = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        } catch (RuntimeException malformed) {
+            // Untrusted extras from another application.
+        }
+        return openIncoming(value, share);
+    }
+
+    private boolean openIncoming(CharSequence value, boolean shared) {
+        String url = Navigation.incoming(value == null ? null : value.toString(), shared);
+        if (url.isEmpty()) {
+            notice("Нужна ссылка на доску или приглашение с app.holst.so.");
+            return false;
+        }
+        photoTicket++;
+        overlay.setPadding(dp(16), dp(16), dp(16), dp(16));
+        settingsFromBoard = false;
+        chooseBoard(Navigation.accept(boards, url));
+        return true;
+    }
+
+    private void pasteBoard() {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            notice("Скопируйте ссылку на доску в браузере.");
+            return;
+        }
+        ClipData.Item item = clip.getItemAt(0);
+        CharSequence text = item.getText();
+        if (text == null && item.getUri() != null) text = item.getUri().toString();
+        openIncoming(text, true);
+    }
+
+    private void linkSettings() {
+        Intent settings = new Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+            Uri.parse("package:" + getPackageName()));
+        try {
+            startActivity(settings);
+        } catch (android.content.ActivityNotFoundException | SecurityException ex) {
+            notice("В настройках Android выберите Холст и откройте раздел «По умолчанию».");
         }
     }
 
@@ -300,7 +364,7 @@ public final class HolstActivity extends TabletUi {
         flex(shortcuts, button("Настройки", PALE, INK, this::settings));
         add(sheet, shortcuts, 12);
         if (boards.items.isEmpty()) {
-            add(sheet, label("Добавьте ссылку на доску Holst, чтобы открыть её на весь экран.",
+            add(sheet, label("В браузере откройте доску и выберите «Поделиться» → «Холст». Или скопируйте ссылку и вставьте её здесь.",
                 17, MUTED, false), 18);
         }
         for (int i=0; i<boards.items.size(); i++) {
@@ -314,8 +378,9 @@ public final class HolstActivity extends TabletUi {
             }, () -> edit(index));
         }
         if (captureEnabled) add(sheet, button("Фрагменты без интернета", SOFT, BLUE, this::archive), 12);
-        add(sheet, button("Открыть в браузере для входа", PALE, INK, () ->
-            BrowserLinks.open(this, opened != null ? opened : "https://app.holst.so/")), 10);
+        add(sheet, button("Вставить ссылку", SOFT, BLUE, this::pasteBoard), 10);
+        if (Build.VERSION.SDK_INT >= 31)
+            add(sheet, button("Открывать ссылки в Холсте", PALE, INK, this::linkSettings), 6);
         toggle("Не гасить экран", root.getKeepScreenOn(), enabled -> {
             root.setKeepScreenOn(enabled);
             prefs.edit().putBoolean("awake", enabled).apply();
@@ -388,7 +453,7 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.3.2", 21, INK, true), 16);
+        add(sheet, label("Холст для планшета  1.3.3", 21, INK, true), 16);
         add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
         add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);

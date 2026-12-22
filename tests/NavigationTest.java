@@ -28,6 +28,25 @@ public class NavigationTest {
         expect(bookmark("https://app.holst.so/login").isEmpty());
         expect(route("http://example.org") == Route.BROWSER);
         expect(!Boards.sameBoard("https://example.org/board/a","https://example.org/board/a"));
+        String link = "https://app.holst.so/board/demo?x=3#view";
+        expect(incoming(link, false).equals(link));
+        expect(incoming("Название доски\n" + link, true).equals(link));
+        expect(incoming("Title " + link, false).isEmpty());
+        for (String path : new String[]{"share/b/test", "invite/example", "board/id-2"}) {
+            String url = "https://app.holst.so/" + path;
+            expect(incoming(url+"/", false).equals(url));
+        }
+        for (String bad : new String[]{null, "https://app.holst.so/login", "https://app.holst.so.evil.org/board/a",
+                "https://example.org/?link="+link, "https://app.holst.so@other.org/board/q",
+                "http://app.holst.so/board/x", "file:///test", "pmtools-holst://exit",
+                "https://app.holst.so/board/../login", "https://app.holst.so/board/%2fx"}) {
+            expect(incoming(bad, true).isEmpty() && incoming(bad, false).isEmpty());
+        }
+        Boards catalog = new Boards();
+        expect(accept(catalog, link) == 0);
+        catalog.put(0, "Работа", link);
+        expect(accept(catalog, link) == 0 && catalog.items.size()==1 && catalog.current().name.equals("Работа"));
+        expect(accept(catalog, "https://app.holst.so/board/next") == 1);
         System.out.println("Passed " + checks + " navigation checks");
     }
 }
