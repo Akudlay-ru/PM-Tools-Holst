@@ -17,7 +17,7 @@
         "#pm-tab::after{content:'';width:6px;height:66px;background:#7287b5;border-radius:6px;" +
             "box-shadow:0 0 0 1px #ffffffaf,0 1px 5px #142b4850;opacity:.85}",
         "#pm-tab[hidden],#pm-window[hidden]{display:none!important}",
-        "[data-pm-shift]{translate:-96px 0!important}",
+        "[data-pm-shift]{translate:var(--pm-window-offset) 0!important}",
         "#pm-window{position:fixed;right:10px;display:flex;align-items:center;padding:2px;box-sizing:border-box;" +
             "height:44px;width:88px;border-radius:10px;border:1px solid #dfe1e8;background:#fff;color:#2c3450;" +
             "box-shadow:0 1px 5px #142b4812;z-index:990;overflow:hidden}",
@@ -67,12 +67,31 @@
     function placeWindow(boxes, visible, dark) {
         controls.hidden = true;
         if (!visible || innerWidth < 130 || innerHeight < 110) return;
+        // The layout row spans the viewport, including the empty gap between
+        // toolbars. Measure its children rather than reserving the whole row.
+        for (const el of boxes) {
+            const b = el.getBoundingClientRect();
+            if (b.top >= 56 || b.bottom <= 0 || b.height > 112 || el.matches("button,[role=button]")) continue;
+            const style = getComputedStyle(el);
+            if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.backgroundImage !== "none") continue;
+            if (!el.childElementCount) {
+                if (style.flexGrow > 0 && !el.textContent.trim() && !el.hasAttribute("aria-label"))
+                    boxes.delete(el);
+                continue;
+            }
+            if (b.width < innerWidth * .6 && !(style.flexGrow > 0)) continue;
+            boxes.delete(el);
+            for (const child of el.children) {
+                const r = child.getBoundingClientRect();
+                if (r.width && r.height && getComputedStyle(child).visibility !== "hidden") boxes.add(child);
+            }
+        }
         const top = new Set();
         for (const el of boxes) {
             let group = el;
             for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
                 const b = node.getBoundingClientRect();
-                if (b.height && b.height <= 84 && b.top < 56 && b.left > innerWidth * .30)
+                if (b.height && b.height <= 84 && b.top < 56 && b.left > innerWidth * .50)
                     group = node;
             }
             const b = group.getBoundingClientRect();
@@ -87,11 +106,22 @@
                 rightEnd = Math.max(rightEnd, b.right);
             } else leftEnd = Math.max(leftEnd, b.right);
         }
-        if (rightEnd > innerWidth-106 && rightStart-leftEnd >= 104 && CSS.supports("translate","-96px 0")) {
+        // Reserve 88px for both buttons, 10px at the edge and an 8px gap.
+        // Holst can have 0, 8 or 12px of padding already on the right.
+        const shift = Math.ceil(rightEnd - (innerWidth-106));
+        let y = 10;
+        if (shift > 0 && rightStart-leftEnd >= shift+8 && CSS.supports("translate","-1px 0")) {
+            root.style.setProperty("--pm-window-offset", -shift + "px");
+            let topEdge = Infinity, bottomEdge = 0;
+            for (const el of shifted) {
+                const b = el.getBoundingClientRect();
+                topEdge = Math.min(topEdge,b.top);
+                bottomEdge = Math.max(bottomEdge,b.bottom);
+            }
+            y = Math.max(4,Math.round((topEdge+bottomEdge-44)/2));
             for (const el of shifted) el.setAttribute("data-pm-shift", "");
         } else shifted.clear();
         // In a narrow window put the pair immediately below the existing toolbar.
-        let y = 10;
         const rightBoxes = [...boxes].map(el => el.getBoundingClientRect())
             .filter(b => b.right > innerWidth-106 && b.width && b.height && b.bottom > 0 &&
                 !(b.width > innerWidth*.65 && b.height > innerHeight*.65)).sort((a,b) => a.top-b.top);

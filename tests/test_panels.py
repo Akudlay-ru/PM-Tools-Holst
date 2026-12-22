@@ -93,6 +93,45 @@ setTimeout(()=>{
         check(win.getBoundingClientRect().top >= right.getBoundingClientRect().bottom+7);
         check(!right.hasAttribute("data-pm-shift"));
         right.remove();
+        // The entire top row is a transparent layout container. Only the
+        // controls at its ends occupy space, even with edge-to-edge padding.
+        const row = document.createElement("div");
+        row.style.cssText="position:fixed;inset:0 0 auto;display:flex;justify-content:space-between;height:60px;align-items:center";
+        row.innerHTML='<div style="width:330px;height:44px;background:white"><button>Home</button></div>' +
+            '<div style="display:flex;padding:8px"><div style="width:450px;height:44px;background:white">' +
+            '<button>Share</button><button>Zoom</button></div></div>';
+        q(".board-ui-panels-container").appendChild(row);
+        const left = row.firstElementChild, group = row.lastElementChild;
+        const aligned = () => group.getBoundingClientRect().right <= win.getBoundingClientRect().left-7 &&
+            Math.abs(win.getBoundingClientRect().top-8) < 1;
+        await wait(130);
+        check(aligned());
+        check(left.getBoundingClientRect().left === 0 && !row.hasAttribute("data-pm-shift"));
+        check(!group.firstElementChild.hasAttribute("data-pm-shift"));
+        check(state.slice(4).every((v,i,a) => i%4!==0 || a[i+2]-v < innerWidth-5));
+        left.style.width="61vw";
+        await wait(130);
+        check(!group.hasAttribute("data-pm-shift") && win.getBoundingClientRect().top >= 66);
+        left.style.width="330px";
+        row.style.right="8px";
+        await wait(130);
+        check(aligned());
+        const x = group.getBoundingClientRect().left;
+        window.dispatchEvent(new Event('resize'));
+        await wait(100);
+        check(aligned() && x === group.getBoundingClientRect().left);
+        boot(1,true);
+        await wait(100);
+        check(win.hidden && !group.hasAttribute('data-pm-shift'));
+        boot(0,true);
+        await wait(120);
+        check(aligned());
+        const space = document.createElement('div');
+        space.style.cssText="flex:1;height:100%;pointer-events:none";
+        left.after(space);
+        await wait(120);
+        check(aligned());
+        row.remove();
         tools.style.left='100px';
         await wait(100);
         check(state[4] === 100);
@@ -122,5 +161,5 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-37":
+    if title != "PASSED-47":
         raise SystemExit(1)
