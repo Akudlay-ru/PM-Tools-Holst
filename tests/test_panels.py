@@ -24,6 +24,7 @@ const hidden = () => getComputedStyle(q('.board-ui-panels-container')).display =
 boot(0,true);
 check(!hidden() && q('#pm-tab').hidden);
 check(q('#mcp').nextElementSibling === q('#pm-settings'));
+check(q('#pm-settings').textContent.trim() === 'Настройки');
 q('#pm-settings').click();
 check(loc.href === 'pmtools-holst://settings');
 q('section').remove();
@@ -66,5 +67,5 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-14":
+    if title != "PASSED-15":
         raise SystemExit(1)

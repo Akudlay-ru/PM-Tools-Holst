@@ -21,14 +21,16 @@ final class TabletScreen {
     private final TabletUi ui;
     private final SharedPreferences prefs;
     private final Window window;
+    private final TabStrip strip;
     private final String panels;
     boolean nav, status, zoom;
     int tools;
     private boolean tracking;
     private float startX, startY;
 
-    TabletScreen(TabletUi ui, SharedPreferences prefs) {
+    TabletScreen(TabletUi ui, SharedPreferences prefs, TabStrip strip) {
         this.ui = ui;
+        this.strip = strip;
         this.prefs = prefs;
         window = ui.getWindow();
         boolean visible = !prefs.getBoolean("fullscreen", true);
@@ -44,15 +46,31 @@ final class TabletScreen {
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             window.setAttributes(p);
         }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
             ui.root.setOnApplyWindowInsetsListener((view, insets) -> {
-                int types = WindowInsets.Type.ime() | WindowInsets.Type.captionBar();
+                int types = WindowInsets.Type.ime();
                 if (nav) types |= WindowInsets.Type.navigationBars();
                 if (status) types |= WindowInsets.Type.statusBars();
+                // In split view the system may report a caption inset even with
+                // hidden bars. Never add that empty strip to the board.
+                boolean shared = ui.isInMultiWindowMode() && !status;
+                boolean hasButtons = false;
+                if (Build.VERSION.SDK_INT >= 35) {
+                    for (Rect r : insets.getBoundingRects(WindowInsets.Type.captionBar()))
+                        if (BoardTabs.captionControl(view.getWidth(), r.left, r.right))
+                            hasButtons = true;
+                }
+                boolean merge = shared && strip.atTop() && Build.VERSION.SDK_INT >= 35;
+                if (!shared || (hasButtons && !merge))
+                    types |= WindowInsets.Type.captionBar();
                 Insets padding = insets.getInsets(types);
-                // Only dialogs need a safe margin around the camera. The board fills the window.
                 view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+                strip.avoidObstructions(insets, merge, padding);
                 return WindowInsets.CONSUMED;
             });
         } else {
@@ -84,6 +102,11 @@ final class TabletScreen {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = window.getInsetsController();
             if (c == null) return;
+            if (Build.VERSION.SDK_INT >= 35) {
+                int caption = WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND
+                    | WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS;
+                c.setSystemBarsAppearance(!status && ui.isInMultiWindowMode() ? caption : 0, caption);
+            }
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             if (nav) c.show(WindowInsets.Type.navigationBars());
             else c.hide(WindowInsets.Type.navigationBars());
@@ -104,13 +127,20 @@ final class TabletScreen {
 
     void install(WebView web) {
         tracking = false;
+        strip.setSwipe(null);
         if (web == null) return;
         boolean holst = Navigation.route(web.getUrl()) == Navigation.Route.HOLST;
+        if (holst && tools == 2) strip.setSwipe(() -> reveal(web));
         if (Build.VERSION.SDK_INT >= 29) {
             web.setSystemGestureExclusionRects(holst && tools != 0
                 ? Collections.singletonList(edge(web)) : Collections.emptyList());
         }
         if (holst && !panels.isEmpty()) web.evaluateJavascript(panels + "(" + tools + "," + zoom + ");", null);
+    }
+
+    private void reveal(WebView web) {
+        if (Navigation.route(web.getUrl()) == Navigation.Route.HOLST)
+            web.evaluateJavascript("window.__pmToolsPanels && window.__pmToolsPanels.edge()", null);
     }
 
     boolean swipe(WebView web, MotionEvent e) {
@@ -126,7 +156,7 @@ final class TabletScreen {
         if (action == MotionEvent.ACTION_UP) {
             float dx = e.getX()-startX, dy = Math.abs(e.getY()-startY);
             if (dx > ui.dp(40) && dx > 1.4f*dy) {
-                web.evaluateJavascript("window.__pmToolsPanels && window.__pmToolsPanels.edge()", null);
+                reveal(web);
             }
             tracking = false;
         } else if (action == MotionEvent.ACTION_CANCEL) tracking = false;

@@ -87,7 +87,9 @@ def main():
         d = Path(workdir)
         run(JAVAC, "-encoding", "UTF-8", "-d", d / "tests",
             "src/Boards.java", "src/PreviewCache.java", "src/RecentBoards.java", "src/Navigation.java",
+            "src/BoardTabs.java", "tests/BoardTabsTest.java",
             "tests/BoardsTest.java", "tests/CacheTest.java", "tests/NavigationTest.java")
+        run(JAVA, "-cp", d / "tests", "ru.pmtools.holsttablet.BoardTabsTest")
         run(JAVA, "-cp", d / "tests", "ru.pmtools.holsttablet.BoardsTest")
         run(JAVA, "-cp", d / "tests", "ru.pmtools.holsttablet.CacheTest", d / "cache-test")
         run(JAVA, "-cp", d / "tests", "ru.pmtools.holsttablet.NavigationTest")

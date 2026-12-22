@@ -54,6 +54,10 @@ public final class HolstActivity extends TabletUi {
     private enum Mode { BOARD, LIST, EDIT, REMOVE, SETTINGS, CLEAR, ARCHIVE, PHOTO, ABOUT }
     private Mode mode = Mode.BOARD;
     private Boards boards;
+    private BoardTabs tabs;
+    private TabStrip strip;
+    private int tabEdge, tabAlign;
+    private boolean tabsVisible;
     private SharedPreferences prefs;
     private WebView web;
     private String opened;
@@ -80,6 +84,10 @@ public final class HolstActivity extends TabletUi {
         super.onCreate(state);
         prefs = getSharedPreferences("catalog", MODE_PRIVATE);
         boards = readCatalog();
+        tabs = new BoardTabs(boards, readTabs());
+        tabsVisible = prefs.getBoolean("tabsVisible", true);
+        tabEdge = BoardTabs.edge(prefs.getInt("tabEdge", BoardTabs.TOP));
+        tabAlign = BoardTabs.align(prefs.getInt("tabAlign", BoardTabs.MIN));
         icons = new LauncherIcons(this);
         recent = new RecentBoards<>(prefs.getInt("recent", 2), WebView::destroy);
         diskMb = PreviewCache.SIZES[PreviewCache.limitIndex(prefs.getInt("diskMb", 64))];
@@ -89,11 +97,19 @@ public final class HolstActivity extends TabletUi {
         root = new FrameLayout(this);
         root.setKeepScreenOn(prefs.getBoolean("awake", false));
         root.setBackgroundColor(PALE);
+        FrameLayout surface = new FrameLayout(this);
+        root.addView(surface, MATCH_PARENT, MATCH_PARENT);
         stage = new FrameLayout(this);
-        root.addView(stage, MATCH_PARENT, MATCH_PARENT);
+        surface.addView(stage, MATCH_PARENT, MATCH_PARENT);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setVisibility(View.GONE);
-        root.addView(progress, new FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.TOP));
+        surface.addView(progress, new FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.TOP));
+        strip = new TabStrip(this, surface, this::showList, () -> {
+            cancelShot();
+            hint.setVisibility(View.GONE);
+            edit(-1);
+        }, this::chooseBoard, this::closeTab);
+        root.addView(strip);
         hint = label("Нажмите \"Назад\", чтобы сменить доску", 15, WHITE, true);
         hint.setBackground(box(INK, 22));
         hint.setGravity(Gravity.CENTER);
@@ -109,7 +125,8 @@ public final class HolstActivity extends TabletUi {
         overlay.setVisibility(View.GONE);
         root.addView(overlay, MATCH_PARENT, MATCH_PARENT);
         setContentView(root);
-        screen = new TabletScreen(this, prefs);
+        screen = new TabletScreen(this, prefs, strip);
+        drawTabs();
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -139,7 +156,21 @@ public final class HolstActivity extends TabletUi {
 
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        root.post(() -> { immersive(); screen.install(web); });
+        refreshWindow();
+    }
+
+    @Override public void onMultiWindowModeChanged(boolean multi, Configuration config) {
+        super.onMultiWindowModeChanged(multi, config);
+        refreshWindow();
+    }
+
+    private void refreshWindow() {
+        root.post(() -> {
+            if (isDestroyed()) return;
+            immersive();
+            root.requestApplyInsets();
+            screen.install(web);
+        });
         scheduleShot(2500, 1);
     }
 
@@ -174,10 +205,23 @@ public final class HolstActivity extends TabletUi {
                 JSONArray pair = entries.getJSONArray(i);
                 saved.put(-1, pair.getString(0), pair.getString(1));
             }
-            saved.selected = Math.min(saved.items.size()-1, Math.max(0, prefs.getInt("index", 0)));
+            saved.selected = Math.min(saved.items.size()-1, Math.max(-1, prefs.getInt("index", 0)));
             return saved;
         } catch (JSONException | IllegalArgumentException e) {
             return Boards.defaults();
+        }
+    }
+
+    private int[] readTabs() {
+        String raw = prefs.getString("openTabs", null);
+        if (raw == null) return null;
+        try {
+            JSONArray saved = new JSONArray(raw);
+            int[] indices = new int[saved.length()];
+            for (int i = 0; i < indices.length; i++) indices[i] = saved.optInt(i, -1);
+            return indices;
+        } catch (JSONException invalid) {
+            return null;
         }
     }
 
@@ -185,7 +229,38 @@ public final class HolstActivity extends TabletUi {
         JSONArray entries = new JSONArray();
         for (Boards.Item item : boards.items)
             entries.put(new JSONArray().put(item.name).put(item.url));
-        prefs.edit().putString("items", entries.toString()).putInt("index", boards.selected).apply();
+        JSONArray positions = new JSONArray();
+        for (int i = 0; i < tabs.size(); i++) positions.put(tabs.index(i));
+        prefs.edit().putString("items", entries.toString()).putInt("index", boards.selected)
+            .putString("openTabs", positions.toString()).apply();
+        drawTabs();
+    }
+
+    private void drawTabs() {
+        strip.show(boards, tabs, tabsVisible, tabEdge, tabAlign);
+    }
+
+    private void saveTabLayout() {
+        prefs.edit().putBoolean("tabsVisible", tabsVisible).putInt("tabEdge", tabEdge)
+            .putInt("tabAlign", tabAlign).apply();
+        drawTabs();
+    }
+
+    private void chooseBoard(int index) {
+        hint.setVisibility(View.GONE);
+        tabs.select(index);
+        saveCatalog();
+        openCurrent();
+    }
+
+    private void closeTab(int index) {
+        String url = boards.items.get(index).url;
+        tabs.close(index);
+        recent.discard(url);
+        if (url.equals(opened)) releaseWeb();
+        hint.setVisibility(View.GONE);
+        saveCatalog();
+        openCurrent();
     }
 
     private void hideKeyboard() {
@@ -193,9 +268,16 @@ public final class HolstActivity extends TabletUi {
         keyboard.hideSoftInputFromWindow(root.getWindowToken(), 0);
     }
 
+    @Override void panel(String title, Runnable dismiss) {
+        strip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        super.panel(title, dismiss);
+    }
+
     private void showBoard() {
         hideKeyboard();
         mode = Mode.BOARD;
+        strip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         overlay.setVisibility(View.GONE);
         overlay.removeAllViews();
         sheet = null;
@@ -211,7 +293,6 @@ public final class HolstActivity extends TabletUi {
         hideKeyboard();
         hint.setVisibility(View.GONE);
         mode = Mode.LIST;
-        stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         panel("Мои доски", this::back);
         LinearLayout shortcuts = line(false);
         flex(shortcuts, button("+  Ссылка", BLUE, WHITE, () -> edit(-1)));
@@ -229,9 +310,7 @@ public final class HolstActivity extends TabletUi {
             row(i, item.name, external ? "В браузере" : recent.contains(item.url) ? "В памяти" : "",
                 item.url.equals(opened) && !failed, () -> {
                 if (external) { BrowserLinks.open(this, item.url); return; }
-                boards.selected = index;
-                saveCatalog();
-                openCurrent();
+                chooseBoard(index);
             }, () -> edit(index));
         }
         if (captureEnabled) add(sheet, button("Фрагменты без интернета", SOFT, BLUE, this::archive), 12);
@@ -308,9 +387,9 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.2.0", 21, INK, true), 16);
-        add(sheet, label("PM-Tools объединяет инструменты для управления проектами. В этом приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
-        add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код PM-Tools.", 15, MUTED, false), 12);
+        add(sheet, label("Холст для планшета  1.3.1", 21, INK, true), 16);
+        add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
+        add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
         add(sheet, label(TabletScreen.read(this, "LICENSE.txt"), 13, MUTED, false), 18);
         add(sheet, button("К настройкам", PALE, INK, this::settings), 12);
@@ -320,9 +399,26 @@ public final class HolstActivity extends TabletUi {
         cancelShot();
         hideKeyboard();
         hint.setVisibility(View.GONE);
-        stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         mode = Mode.SETTINGS;
-        panel("Настройки PM-Tools", this::closeSettings);
+        panel("Настройки", this::closeSettings);
+        add(sheet, label("Вкладки досок", 19, INK, true), 14);
+        toggle("Показывать вкладки", tabsVisible, on -> {
+            tabsVisible = on;
+            saveTabLayout();
+        });
+        add(sheet, label("Расположение", 14, MUTED, true), 6);
+        LinearLayout alignment = choiceRow(new String[]{"←", "•", "→"}, tabAlign, n -> {
+            tabAlign = n;
+            saveTabLayout();
+        });
+        updateArrows(alignment);
+        choices(new String[]{"Сверху", "Снизу", "Слева", "Справа"}, tabEdge, n -> {
+            tabEdge = n;
+            updateArrows(alignment);
+            saveTabLayout();
+        });
+        add(sheet, label("Выравнивание", 14, MUTED, true), 14);
+        add(sheet, alignment, 10);
         add(sheet, label("Инструменты Holst", 19, INK, true), 14);
         choices(new String[]{"Всегда", "Полоска", "Жест"}, screen.tools, n -> {
             screen.tools = n;
@@ -333,9 +429,9 @@ public final class HolstActivity extends TabletUi {
         add(sheet, label("Экран Android", 19, INK, true), 12);
         toggle("Показывать кнопки навигации", screen.nav, on -> { screen.nav = on; screen.save(web); });
         toggle("Показывать верхнюю шторку", screen.status, on -> { screen.status = on; screen.save(web); });
-        add(sheet, label("Выключите обе панели, чтобы занять весь экран, включая область вокруг камеры.", 14, MUTED, false), 2);
+        add(sheet, label("Для полного экрана выключите обе панели. Если в разделённом режиме остаётся системная полоса, проверьте настройки нескольких окон на планшете.", 14, MUTED, false), 2);
         add(sheet, label("Иконка приложения", 19, INK, true), 16);
-        choices(new String[]{"PM-Tools", "Holst"}, icons.isHolst() ? 1 : 0, n -> {
+        choices(new String[]{"Авторская", "Holst"}, icons.isHolst() ? 1 : 0, n -> {
             try {
                 icons.choose(n == 1);
                 notice("Значок на рабочем столе обновится через несколько секунд.");
@@ -389,6 +485,20 @@ public final class HolstActivity extends TabletUi {
         add(sheet, button("Готово", BLUE, WHITE, this::closeSettings), 10);
     }
 
+    private void updateArrows(LinearLayout row) {
+        boolean vertical = BoardTabs.vertical(tabEdge);
+        String[] symbols = vertical ? new String[]{"↑", "•", "↓"} : new String[]{"←", "•", "→"};
+        String[] names = vertical ? new String[]{"Сверху", "По центру", "Снизу"}
+            : new String[]{"Слева", "По центру", "Справа"};
+        for (int i = 0; i < symbols.length; i++) {
+            TextView control = (TextView)row.getChildAt(i);
+            control.setText(symbols[i]);
+            control.setTextSize(24);
+            control.setContentDescription(names[i]);
+            control.setTooltipText(names[i]);
+        }
+    }
+
     private void confirmClear(boolean disable) {
         mode = Mode.CLEAR;
         panel(disable ? "Отключить сохранение?" : "Очистить кэш?", this::settings);
@@ -424,7 +534,6 @@ public final class HolstActivity extends TabletUi {
         overlay.setPadding(dp(16),dp(16),dp(16),dp(16));
         cancelShot();
         hint.setVisibility(View.GONE);
-        stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         mode = Mode.ARCHIVE;
         panel("Фрагменты без интернета", this::showList);
         TextView tip = label("Загрузка…", 15, MUTED, false);
@@ -517,18 +626,19 @@ public final class HolstActivity extends TabletUi {
             try {
                 int previous = boards.selected;
                 boards.put(index, name.getText().toString(), url.getText().toString());
+                if (!fresh) tabs.edited(index, item.url);
                 if (!fresh && !item.url.equals(boards.items.get(index).url)) forget(item.url);
                 String saved = boards.items.get(fresh ? boards.selected : index).url;
                 if (Navigation.route(saved) == Navigation.Route.BROWSER) {
-                    if (fresh && previous >= 0) boards.selected = previous;
+                    if (fresh) boards.selected = previous;
                     saveCatalog();
-                    showList();
+                    if (!fresh && previous == index) openCurrent();
+                    else showList();
                     if (fresh) BrowserLinks.open(this, saved);
                     return;
                 }
-                saveCatalog();
-                if (fresh || index == boards.selected) openCurrent();
-                else showList();
+                if (fresh || index == boards.selected) chooseBoard(fresh ? boards.selected : index);
+                else { saveCatalog(); showList(); }
             } catch (IllegalArgumentException ex) {
                 error.setText(ex.getMessage());
                 error.setVisibility(View.VISIBLE);
@@ -545,6 +655,7 @@ public final class HolstActivity extends TabletUi {
             + "\" и её сохранённые фрагменты исчезнут с планшета. Сама доска останется в Holst.", 17, INK, false), 14);
         add(sheet, button("Убрать с планшета", RED, WHITE, () -> {
             forget(boards.items.get(index).url);
+            tabs.close(index);
             boards.remove(index);
             saveCatalog();
             openCurrent();
@@ -635,6 +746,7 @@ public final class HolstActivity extends TabletUi {
     @SuppressLint("SetJavaScriptEnabled")
     private void load(String url, boolean refresh) {
         cancelShot();
+        strip.setSwipe(null);
         WebView parked = recent.take(url);
         if (parked != null && (refresh || !Boards.sameBoard(url, parked.getUrl()))) {
             parked.destroy();
@@ -841,6 +953,7 @@ public final class HolstActivity extends TabletUi {
     }
 
     private void releaseWeb() {
+        strip.setSwipe(null);
         WebView old = web;
         web = null;
         opened = null;

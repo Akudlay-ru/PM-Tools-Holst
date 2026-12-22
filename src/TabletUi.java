@@ -154,6 +154,10 @@ abstract class TabletUi extends Activity {
     }
 
     void choices(String[] labels, int selected, IntConsumer changed, String... pictures) {
+        add(sheet, choiceRow(labels, selected, changed, pictures), 10);
+    }
+
+    LinearLayout choiceRow(String[] labels, int selected, IntConsumer changed, String... pictures) {
         LinearLayout row = line(false);
         row.setBackground(box(PALE, 15));
         row.setPadding(dp(3),dp(3),dp(3),dp(3));
@@ -184,7 +188,7 @@ abstract class TabletUi extends Activity {
             }
             flex(row, control);
         }
-        add(sheet, row, 10);
+        return row;
     }
 
     void toggle(String title, boolean enabled, Consumer<Boolean> change) {
