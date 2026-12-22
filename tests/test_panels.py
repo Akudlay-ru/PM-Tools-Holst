@@ -66,7 +66,7 @@ setTimeout(()=>{
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     (async () => {
         await wait(100);
-        check(state && state[2] === 0);
+        check(state && state[2] === 0 && q("#pm-window").hidden);
         menu.remove();
         const tools = q('.board-ui-panels-container > button');
         tools.style.cssText="position:fixed;left:8px;top:10px;width:62px;height:340px;background:#242426";
@@ -75,12 +75,30 @@ setTimeout(()=>{
         check(state[2] === 1 && state[3] === 1);
         check(state.slice(4,8).join() === '8,10,70,350');
         check(state.every(Number.isFinite));
+        const win = q("#pm-window");
+        check(!win.hidden && win.hasAttribute("data-dark"));
+        win.children[0].click();
+        check(loc.href === "pmtools-holst://minimize");
+        win.children[1].click();
+        check(loc.href === "pmtools-holst://exit");
+        const right = document.createElement("div");
+        right.style.cssText="position:fixed;top:10px;right:10px;width:336px;height:44px;background:white";
+        right.innerHTML="<button>Share</button><button>Zoom</button>";
+        q(".board-ui-panels-container").appendChild(right);
+        await wait(130);
+        check(right.getBoundingClientRect().right <= win.getBoundingClientRect().left-7);
+        check(win.getBoundingClientRect().top === 10);
+        right.style.width="75vw";
+        await wait(120);
+        check(win.getBoundingClientRect().top >= right.getBoundingClientRect().bottom+7);
+        check(!right.hasAttribute("data-pm-shift"));
+        right.remove();
         tools.style.left='100px';
         await wait(100);
         check(state[4] === 100);
         boot(1,true);
         await wait(100);
-        check(state[2] === 1 && state.length === 8 && state[4] === 0);
+        check(win.hidden && state[2] === 1 && state.length === 8 && state[4] === 0);
         boot(2,true);
         await wait(100);
         check(state[2] === 1 && state.length === 4);
@@ -104,5 +122,5 @@ with tempfile.TemporaryDirectory(prefix="pm-panels-") as work:
         capture_output=True, timeout=30, check=True)
     title = result.stdout.decode("utf-8").split("<title>")[1].split("</title>")[0]
     print(title)
-    if title != "PASSED-30":
+    if title != "PASSED-37":
         raise SystemExit(1)

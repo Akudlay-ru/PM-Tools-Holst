@@ -115,7 +115,10 @@ public final class HolstActivity extends TabletUi {
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setVisibility(View.GONE);
         surface.addView(progress, new FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.TOP));
-        strip = new TabStrip(this, this::showList, () -> {
+        strip = new TabStrip(this, prefs, () -> readBoardTitle(web), () -> {
+            settingsFromBoard = true;
+            settings();
+        }, this::showList, () -> {
             cancelShot();
             hint.setVisibility(View.GONE);
             edit(-1);
@@ -194,6 +197,22 @@ public final class HolstActivity extends TabletUi {
             recent.discard(opened);
             saveCatalog();
         }
+    }
+
+    private void readBoardTitle(WebView page) {
+        if (page == null || page != web || failed || login.active() || !Boards.sameBoard(opened, page.getUrl())) return;
+        String target = opened;
+        page.evaluateJavascript("(()=>{if(location.origin!=='https://app.holst.so'||"
+            + "!document.querySelector('.board-ui-panels-container,.boardContainer canvas'))return null;"
+            + "return [location.pathname,document.title]})()", value -> {
+            if (page != web || failed || login.active() || !target.equals(opened)
+                    || !Boards.sameBoard(target, page.getUrl()) || value == null || value.length() > 4096) return;
+            try {
+                JSONArray result = new JSONArray(value);
+                if (Boards.sameBoard(target, "https://app.holst.so" + result.getString(0))
+                        && boards.updateTitle(target, result.getString(1))) saveCatalog();
+            } catch (JSONException ignored) { /* Page still loading. */ }
+        });
     }
 
     private boolean receive(Intent intent) {
@@ -313,6 +332,7 @@ public final class HolstActivity extends TabletUi {
             for (int i=0; i<entries.length(); i++) {
                 JSONArray pair = entries.getJSONArray(i);
                 saved.put(-1, pair.getString(0), pair.getString(1));
+                saved.current().siteTitle = pair.optString(2, "");
             }
             saved.selected = Math.min(saved.items.size()-1, Math.max(-1, prefs.getInt("index", 0)));
             return saved;
@@ -337,7 +357,7 @@ public final class HolstActivity extends TabletUi {
     private void saveCatalog() {
         JSONArray entries = new JSONArray();
         for (Boards.Item item : boards.items)
-            entries.put(new JSONArray().put(item.name).put(item.url));
+            entries.put(new JSONArray().put(item.name).put(item.url).put(item.siteTitle));
         JSONArray positions = new JSONArray();
         for (int i = 0; i < tabs.size(); i++) positions.put(tabs.index(i));
         prefs.edit().putString("items", entries.toString()).putInt("index", boards.selected)
@@ -417,7 +437,7 @@ public final class HolstActivity extends TabletUi {
             final int index = i;
             Boards.Item item = boards.items.get(i);
             boolean external = Navigation.route(item.url) == Navigation.Route.BROWSER;
-            row(i, item.name, external ? "В браузере" : recent.contains(item.url) ? "В памяти" : "",
+            row(i, item.listName(), external ? "В браузере" : recent.contains(item.url) ? "В памяти" : "",
                 item.url.equals(opened) && !failed, () -> {
                 if (external) { BrowserLinks.open(this, item.url); return; }
                 chooseBoard(index);
@@ -501,7 +521,7 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.4.1", 21, INK, true), 16);
+        add(sheet, label("Холст для планшета  1.4.2", 21, INK, true), 16);
         add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
         add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
@@ -520,13 +540,24 @@ public final class HolstActivity extends TabletUi {
             tabsVisible = on;
             saveTabLayout();
         });
+        add(sheet, label("Потяните за шесть точек рядом с домиком. Касание точек открывает настройки.", 14, MUTED, false), 4);
+        TextView dock = button("Вернуть панель к краю", SOFT, BLUE, () -> {
+            strip.dock();
+            settings();
+        });
+        dock.setVisibility(strip.isManual() ? View.VISIBLE : View.GONE);
+        add(sheet, dock, 8);
         add(sheet, label("Расположение", 14, MUTED, true), 6);
         LinearLayout alignment = choiceRow(new String[]{"←", "•", "→"}, tabAlign, n -> {
+            strip.dock();
+            dock.setVisibility(View.GONE);
             tabAlign = n;
             saveTabLayout();
         });
         updateArrows(alignment);
         choices(new String[]{"Сверху", "Снизу", "Слева", "Справа"}, tabEdge, n -> {
+            strip.dock();
+            dock.setVisibility(View.GONE);
             tabEdge = n;
             updateArrows(alignment);
             saveTabLayout();
@@ -983,6 +1014,7 @@ public final class HolstActivity extends TabletUi {
             web.requestFocus();
             screen.install(web);
             progress.setVisibility(View.GONE);
+            readBoardTitle(web);
             scheduleShot(2000, 1);
             return;
         }
@@ -1014,6 +1046,10 @@ public final class HolstActivity extends TabletUi {
             return false;
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onReceivedTitle(WebView v, String title) {
+                if (v == web && !login.active() && !failed)
+                    v.postDelayed(() -> readBoardTitle(v), 300);
+            }
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message result) {
                 return popup(v, gesture, result);
             }
@@ -1036,6 +1072,8 @@ public final class HolstActivity extends TabletUi {
             @Override public void doUpdateVisitedHistory(WebView v, String location, boolean reload) {
                 if (v != web || failed) return;
                 rememberBoard(location);
+                if (!login.active() && Boards.sameBoard(opened, location))
+                    v.postDelayed(() -> readBoardTitle(v), 600);
                 if (login.active() && !reload && (Navigation.workspace(location)
                         || !Navigation.viewedBoard(location).isEmpty()))
                     main.postDelayed(() -> {

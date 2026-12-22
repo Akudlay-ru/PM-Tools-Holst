@@ -71,23 +71,46 @@ final class BoardTabs {
 
     static int[] placement(int w, int h, int edge, int align, int thickness, int gap,
             int desired, int minimum, ArrayList<int[]> obstacles) {
-        boolean column = vertical(edge), reverse = edge == BOTTOM || edge == RIGHT;
+        return placement(w,h,edge,align,thickness,gap,desired,minimum,obstacles,-1,-1);
+    }
+
+    // Store fractions of the available travel so that rotation and split view
+    // preserve a drop beside the same edge even when the panel changes length.
+    static float fraction(int offset, int total, int used, int gap) {
+        int travel = total - used - 2*gap;
+        return travel <= 0 ? .5f : Math.max(0f, Math.min(1f, (offset-gap)/(float)travel));
+    }
+
+    static int coordinate(float fraction, int total, int used, int gap) {
+        return gap + Math.round(fraction * Math.max(0, total-used-2*gap));
+    }
+
+    static int[] placement(int w, int h, int edge, int align, int thickness, int gap,
+            int desired, int minimum, ArrayList<int[]> obstacles, float x, float y) {
+        boolean manual = x >= 0 && y >= 0 && x <= 1 && y <= 1;
+        boolean column = vertical(edge), reverse = !manual && (edge == BOTTOM || edge == RIGHT);
         int length = column ? h : w, depth = column ? w : h;
         if (depth < thickness + 2*gap || length < minimum + 2*gap) return null;
         ArrayList<int[]> boxes = new ArrayList<>();
         java.util.TreeSet<Integer> rows = new java.util.TreeSet<>();
+        int preferred = manual ? coordinate(column ? x : y, depth, thickness, gap) : gap;
         rows.add(gap);
+        if (manual) {
+            rows.add(preferred);
+            rows.add(depth-thickness-gap);
+        }
         for (int[] rect : obstacles) {
             int a = rect[column ? 1 : 0], b = rect[column ? 3 : 2];
             int top = rect[column ? 0 : 1], end = rect[column ? 2 : 3];
             if (reverse) { int prev = top; top = depth-end; end = depth-prev; }
             if (a >= length || b <= 0 || top >= depth || end <= 0) continue;
             boxes.add(new int[]{a-gap, b+gap, top-gap, end+gap});
-            if (end > 0 && end <= depth/2) rows.add(end+gap);
+            if (manual && top-thickness-gap >= gap) rows.add(top-thickness-gap);
+            if (manual || end <= depth/2) rows.add(end+gap);
         }
         boxes.sort((a,b) -> Integer.compare(a[0], b[0]));
         int[] best = null;
-        int bestScore = Integer.MIN_VALUE;
+        long bestScore = Long.MIN_VALUE;
         for (int row : rows) {
             if (row+thickness+gap > depth) break;
             int start = gap;
@@ -97,10 +120,16 @@ final class BoardTabs {
                 int finish = block == null ? length-gap : Math.min(length-gap, block[0]);
                 int size = Math.min(desired, finish-start);
                 if (size >= minimum) {
-                    int ideal = gap + offset(length-2*gap, size, align);
+                    int ideal = manual ? coordinate(column ? y : x, length, size, gap)
+                        : gap + offset(length-2*gap, size, align);
                     int pos = Math.max(start, Math.min(ideal, finish-size));
                     int cross = reverse ? depth-row-thickness : row;
-                    int score = 4*size - 3*row - Math.abs(pos-ideal);
+                    long score = 4L*size - 3L*row - Math.abs(pos-ideal);
+                    if (manual) {
+                        long dx = pos-ideal, dy = row-preferred;
+                        long lost = Math.min(desired,length-2*gap)-size;
+                        score = -(dx*dx + dy*dy + lost*lost);
+                    }
                     if (score > bestScore) {
                         bestScore = score;
                         best = column ? new int[]{cross,pos,thickness,size} : new int[]{pos,cross,size,thickness};

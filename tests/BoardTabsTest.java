@@ -10,6 +10,27 @@ public class BoardTabsTest {
     }
 
     public static void main(String[] args) {
+        Boards named = new Boards();
+        String first = "https://app.holst.so/board/example";
+        String share = "https://app.holst.so/share/b/example";
+        named.put(-1, share, share);
+        named.put(-1, "Доска 2", first);
+        expect(!named.current().label().contains("2"));
+        expect(named.updateTitle(first, "Весенний проект - Holst"));
+        expect(named.current().label().equals("Весенний проект"));
+        expect(named.items.get(0).listName().equals("Весенний проект"));
+        expect(!named.updateTitle(first, "Весенний проект - Holst"));
+        for (String bad : new String[]{null,"","Holst","Вход - Holst","Loading…",first})
+            expect(!named.updateTitle(first, bad));
+        expect(!named.updateTitle("https://app.holst.so/board/other", "Other - Holst"));
+        expect(!named.updateTitle("https://app.holst.so/login", "Sign in"));
+        expect(named.current().label().equals("Весенний проект"));
+        named.put(1, "Моя закладка", first);
+        expect(named.updateTitle(share, "Holst | Новое название"));
+        expect(named.current().label().equals("Новое название"));
+        expect(named.current().listName().equals("Моя закладка"));
+        named.put(1, "Новый адрес", first+"2");
+        expect(named.current().siteTitle.isEmpty());
         Boards b = new Boards();
         BoardTabs empty = new BoardTabs(b, null);
         expect(empty.size() == 0 && b.current() == null);
@@ -83,6 +104,34 @@ public class BoardTabsTest {
             }
         }
         expect(placement(140,90,TOP,MIN,48,8,600,184,obstacles) == null);
+        expect(fraction(-75,800,400,8) == 0 && fraction(900,800,400,8) == 1);
+        expect(fraction(0,400,390,8) == .5f);
+        expect(coordinate(fraction(385,1200,420,8),1200,420,8) == 385);
+        expect(coordinate(1,600,410,8) == 182 && coordinate(0,600,410,8) == 8);
+        for (int side : new int[]{TOP,BOTTOM,LEFT,RIGHT}) {
+            for (float x : new float[]{0f,.3f,.5f,1f}) for (float y : new float[]{0f,.5f,.8f,1f}) {
+                int[] p = placement(1200,800,side,MIN,48,8,414,214,obstacles,x,y);
+                expect(p != null && p[0] >= 8 && p[1] >= 8 && p[0]+p[2] <= 1192 && p[1]+p[3] <= 792);
+                for (int[] rect : obstacles)
+                    expect(p[0]+p[2]+8 <= rect[0] || p[1]+p[3]+8 <= rect[1] ||
+                        p[0] >= rect[2]+8 || p[1] >= rect[3]+8);
+            }
+        }
+        java.util.ArrayList<int[]> free = new java.util.ArrayList<>();
+        int[] left = placement(1200,800,LEFT,CENTER,48,8,414,214,free,.5f,.5f);
+        expect(left[0] == 576 && left[1] == 193 && left[2] == 48 && left[3] == 414);
+        expect(java.util.Arrays.equals(left, placement(1200,800,RIGHT,MAX,48,8,414,214,free,.5f,.5f)));
+        int[] rotated = placement(800,1200,LEFT,MIN,48,8,414,214,free,1f,1f);
+        expect(rotated[0] == 744 && rotated[1] == 778);
+        int[] small = placement(340,280,BOTTOM,MIN,48,8,1600,214,free,1f,.5f);
+        expect(small[0] == 8 && small[1] == 116 && small[2] == 324);
+        expect(java.util.Arrays.equals(placement(800,600,TOP,MAX,48,8,414,214,free),
+            placement(800,600,TOP,MAX,48,8,414,214,free,-1,-1)));
+        free.add(new int[]{0,400,1200,800});
+        int[] above = placement(1200,800,TOP,MIN,48,8,414,214,free,.5f,.55f);
+        expect(above[0] == 393 && above[1] == 344);
+        free.add(new int[]{0,0,1200,400});
+        expect(placement(1200,800,RIGHT,MAX,48,8,414,214,free,.5f,.5f) == null);
         obstacles.clear();
         obstacles.add(new int[]{0,0,100,800});
         obstacles.add(new int[]{870,0,1200,800});

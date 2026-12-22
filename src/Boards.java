@@ -13,6 +13,22 @@ final class Boards {
 
     static final class Item {
         final String name, url;
+        String siteTitle = "";
+
+        String label() {
+            if (!siteTitle.isEmpty()) return siteTitle;
+            if (Navigation.route(url) == Navigation.Route.HOLST &&
+                    (name.matches("(?i)https?://.*") || name.matches("Доска [0-9]+")))
+                return "Открыть доску";
+            return name;
+        }
+
+        String listName() {
+            if (!siteTitle.isEmpty() && (name.matches("(?i)https?://.*") || name.matches("Доска [0-9]+")))
+                return siteTitle;
+            return name;
+        }
+
         Item(String name, String url) {
             this.name = name;
             this.url = url;
@@ -73,7 +89,35 @@ final class Boards {
         if (index < 0) {
             items.add(item);
             selected = items.size() - 1;
-        } else items.set(index, item);
+        } else {
+            Item previous = items.get(index);
+            if (sameBoard(previous.url, url)) item.siteTitle = previous.siteTitle;
+            items.set(index, item);
+        }
+    }
+
+    static String cleanTitle(String raw) {
+        if (raw == null || raw.length() > 1024) return "";
+        String title = raw.replaceAll("[\\p{Cntrl}\\s\\u00a0]+", " ").trim()
+            .replaceFirst("(?iu) +[-–—|·] *(?:Holst(?:\\.so)?|Холст)$", "")
+            .replaceFirst("(?iu)^(?:Holst(?:\\.so)?|Холст) *[-–—|·] +", "").trim();
+        if (title.matches("(?iu)(?:Holst(?:\\.so)?|Холст|Вход|Авторизация|Войти|Sign in|Login|Загрузка[.…]*|Loading[.…]*|https?://.*|app\\.holst\\.so/.*)"))
+            return "";
+        return title;
+    }
+
+    boolean updateTitle(String location, String raw) {
+        if (current() == null || !sameBoard(current().url, location)) return false;
+        String title = cleanTitle(raw);
+        if (title.isEmpty()) return false;
+        boolean changed = false;
+        for (Item item : items) {
+            if (sameBoard(item.url, location) && !title.equals(item.siteTitle)) {
+                item.siteTitle = title;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     void remove(int i) {

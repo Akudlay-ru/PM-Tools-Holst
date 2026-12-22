@@ -1,5 +1,8 @@
 package ru.pmtools.holsttablet;
 
+import android.content.SharedPreferences;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -27,7 +30,12 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 /** Pinned actions surround a scrollable row or column of open boards. */
 final class TabStrip extends FrameLayout {
     private final TabletUi ui;
-    private final View home, add;
+    private final View home, add, grip;
+    private final SharedPreferences prefs;
+    private final Runnable boardReady;
+    private float manualX, manualY, downX, downY;
+    private int startX, startY;
+    private boolean pressed, dragging;
     private final IntConsumer select, close;
     private final LinearLayout cells;
     private final ArrayList<Rect> system = new ArrayList<>();
@@ -41,10 +49,14 @@ final class TabStrip extends FrameLayout {
     private int edge = -1, alignment;
     private boolean vertical, reveal;
 
-    TabStrip(TabletUi ui, Runnable list, Runnable create,
+    TabStrip(TabletUi ui, SharedPreferences prefs, Runnable boardReady, Runnable settings, Runnable list, Runnable create,
             IntConsumer select, IntConsumer close) {
         super(ui);
         this.ui = ui;
+        this.prefs = prefs;
+        this.boardReady = boardReady;
+        manualX = prefs.getFloat("tabsX", -1f);
+        manualY = prefs.getFloat("tabsY", -1f);
         this.select = select;
         this.close = close;
         setElevation(ui.dp(3));
@@ -54,6 +66,23 @@ final class TabStrip extends FrameLayout {
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         home = tool(true, "Мои доски", list);
         add = tool(false, "Новая ссылка", create);
+        grip = new View(ui) {
+            private final Paint dots = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c) {
+                c.translate(getWidth()/2f, getHeight()/2f);
+                if (vertical) c.rotate(90);
+                dots.setColor(isPressed() ? 0xff5148ef : dark ? 0xffbebeca : 0xff80899b);
+                float unit = getResources().getDisplayMetrics().density;
+                for (int i = -1; i <= 1; i++)
+                    for (int j : new int[]{-1,1}) c.drawCircle(j*3*unit,i*6*unit,1.65f*unit,dots);
+            }
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                return handleDrag(event);
+            }
+        };
+        grip.setContentDescription("Переместить вкладки. Нажмите для настройки");
+        ui.action(grip, Color.TRANSPARENT, settings);
+        addView(grip);
         addView(home);
         addView(add);
         cells = ui.line(false);
@@ -61,10 +90,78 @@ final class TabStrip extends FrameLayout {
         paintPanel();
         ui.root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r-l != or-ol || b-t != ob-ot) {
+                if (pressed) endDrag();
                 resize();
                 v.requestApplyInsets();
             }
         });
+    }
+
+    boolean isManual() { return manualX >= 0 && manualY >= 0; }
+
+    void dock() {
+        manualX = manualY = -1;
+        prefs.edit().remove("tabsX").remove("tabsY").apply();
+        resize();
+    }
+
+    private void endDrag() {
+        pressed = dragging = false;
+        grip.setPressed(false);
+        grip.invalidate();
+        setTranslationX(0);
+        setTranslationY(0);
+        setTranslationZ(0);
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+    }
+
+    private boolean handleDrag(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = event.getRawX();
+            downY = event.getRawY();
+            startX = getLeft() - ui.root.getPaddingLeft();
+            startY = getTop() - ui.root.getPaddingTop();
+            pressed = true;
+            grip.setPressed(true);
+            grip.invalidate();
+            getParent().requestDisallowInterceptTouchEvent(true);
+            return true;
+        }
+        if (!pressed) return true;
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            endDrag();
+            resize();
+            return true;
+        }
+        if (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP) return true;
+        float dx = event.getRawX()-downX, dy = event.getRawY()-downY;
+        int slop = ViewConfiguration.get(ui).getScaledTouchSlop();
+        if (!dragging && dx*dx + dy*dy >= slop*slop) {
+            dragging = true;
+            setTranslationZ(ui.dp(2));
+        }
+        if (dragging) {
+            int w = ui.root.getWidth()-ui.root.getPaddingLeft()-ui.root.getPaddingRight();
+            int h = ui.root.getHeight()-ui.root.getPaddingTop()-ui.root.getPaddingBottom();
+            int gap = ui.dp(8);
+            float x = BoardTabs.fraction(startX+Math.round(dx),w,getWidth(),gap);
+            float y = BoardTabs.fraction(startY+Math.round(dy),h,getHeight(),gap);
+            setTranslationX(BoardTabs.coordinate(x,w,getWidth(),gap)-startX);
+            setTranslationY(BoardTabs.coordinate(y,h,getHeight(),gap)-startY);
+            if (action == MotionEvent.ACTION_UP) {
+                manualX = x;
+                manualY = y;
+                prefs.edit().putFloat("tabsX",x).putFloat("tabsY",y).apply();
+            }
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            boolean tap = !dragging;
+            endDrag();
+            resize();
+            if (tap) grip.performClick();
+        }
+        return true;
     }
 
     private View tool(boolean house, String name, Runnable click) {
@@ -119,7 +216,7 @@ final class TabStrip extends FrameLayout {
         if (this.enabled) {
             for (int t = 0; t < tabs.size(); t++) {
                 int i = tabs.index(t);
-                addTab(i, boards.items.get(i).name, i == boards.selected);
+                addTab(i, boards.items.get(i).label(), i == boards.selected);
             }
         }
         resize();
@@ -132,6 +229,7 @@ final class TabStrip extends FrameLayout {
         GradientDrawable bg = ui.box(dark ? 0xff252527 : Color.WHITE, 11);
         bg.setStroke(Math.max(1, ui.dp(1)), dark ? 0xff424246 : 0xffdce0e8);
         setBackground(bg);
+        grip.invalidate();
         home.invalidate();
         add.invalidate();
     }
@@ -188,6 +286,7 @@ final class TabStrip extends FrameLayout {
     boolean atTop() { return enabled && edge == BoardTabs.TOP; }
 
     void clearPage() {
+        if (pressed) endDrag();
         board = false;
         tools.clear();
         setVisibility(GONE);
@@ -206,7 +305,9 @@ final class TabStrip extends FrameLayout {
                 if (rect.intersect(0,0,w,h)) next.add(rect);
             }
             boolean theme = a.getInt(3) == 1;
+            boolean wasVisible = board;
             board = a.getInt(2) == 1;
+            if (board && !wasVisible) post(boardReady);
             pageWidth = w;
             pageHeight = h;
             tools.clear();
@@ -234,7 +335,12 @@ final class TabStrip extends FrameLayout {
     }
 
     private void resize() {
-        if (!enabled || !board || catalog == null) { setVisibility(GONE); return; }
+        if (!enabled || !board || catalog == null) {
+            if (pressed) endDrag();
+            setVisibility(GONE);
+            return;
+        }
+        if (pressed) return;
         int left = ui.root.getPaddingLeft(), top = ui.root.getPaddingTop();
         int w = ui.root.getWidth() - left - ui.root.getPaddingRight();
         int h = ui.root.getHeight() - top - ui.root.getPaddingBottom();
@@ -245,8 +351,8 @@ final class TabStrip extends FrameLayout {
         for (Rect r : tools) obstacles.add(new int[]{(int)(sx*r.left), (int)(sy*r.top),
             (int)Math.ceil(sx*r.right), (int)Math.ceil(sy*r.bottom)});
         if (swipe) obstacles.add(new int[]{0,h/2-ui.dp(94),ui.dp(22),h/2+ui.dp(94)});
-        int desired = ui.dp(92+162) + Math.max(0,cells.getChildCount()-1)*ui.dp(124);
-        int[] p = BoardTabs.placement(w,h,edge,alignment,ui.dp(48),ui.dp(8),desired,ui.dp(178),obstacles);
+        int desired = ui.dp(128+162) + Math.max(0,cells.getChildCount()-1)*ui.dp(124);
+        int[] p = BoardTabs.placement(w,h,edge,alignment,ui.dp(48),ui.dp(8),desired,ui.dp(214),obstacles,manualX,manualY);
         if (p == null) { setVisibility(GONE); return; }
         LayoutParams lp = (LayoutParams)getLayoutParams();
         if (lp == null || lp.width != p[2] || lp.height != p[3] || lp.leftMargin != p[0] || lp.topMargin != p[1]) {
@@ -262,8 +368,8 @@ final class TabStrip extends FrameLayout {
     @Override protected void onMeasure(int w, int h) {
         int width = MeasureSpec.getSize(w), height = MeasureSpec.getSize(h);
         setMeasuredDimension(width, height);
-        int inset = ui.dp(4), size = ui.dp(42);
-        int viewport = Math.max(0, (vertical ? height : width) - 2*inset - 2*size);
+        int inset = ui.dp(4), size = ui.dp(42), handle = ui.dp(36);
+        int viewport = Math.max(0, (vertical ? height : width) - 2*inset - 2*size - handle);
         for (int i = 0; i < cells.getChildCount(); i++) {
             View cell = cells.getChildAt(i);
             ViewGroup.LayoutParams p = cell.getLayoutParams();
@@ -276,6 +382,8 @@ final class TabStrip extends FrameLayout {
                 scroll.forceLayout();
             }
         }
+        place(grip, inset, handle, width, height);
+        inset += handle;
         place(home, inset, size, width, height);
         place(scroll, inset+size, viewport, width, height);
         place(add, inset+size+viewport, size, width, height);

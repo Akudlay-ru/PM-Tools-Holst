@@ -16,7 +16,16 @@
             "border:0;background:transparent;padding:0;cursor:pointer}",
         "#pm-tab::after{content:'';width:6px;height:66px;background:#7287b5;border-radius:6px;" +
             "box-shadow:0 0 0 1px #ffffffaf,0 1px 5px #142b4850;opacity:.85}",
-        "#pm-tab[hidden]{display:none!important}",
+        "#pm-tab[hidden],#pm-window[hidden]{display:none!important}",
+        "[data-pm-shift]{translate:-96px 0!important}",
+        "#pm-window{position:fixed;right:10px;display:flex;align-items:center;padding:2px;box-sizing:border-box;" +
+            "height:44px;width:88px;border-radius:10px;border:1px solid #dfe1e8;background:#fff;color:#2c3450;" +
+            "box-shadow:0 1px 5px #142b4812;z-index:990;overflow:hidden}",
+        "#pm-window[data-dark]{background:#252527;color:#eee;border-color:#424246}",
+        "#pm-window button{display:grid;place-items:center;flex:1;height:100%;border:0;border-radius:7px;" +
+            "color:inherit;background:transparent;cursor:pointer;touch-action:manipulation;padding:0}",
+        "#pm-window button:hover,#pm-window button:active{background:#8494b226}",
+        "#pm-window button:last-child:hover,#pm-window button:last-child:active{background:#c42b1c;color:white}",
         "#pm-settings,#pm-minimize,#pm-exit{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;" +
             "border:0;border-top:1px solid #8892a333;background:transparent;color:inherit;" +
             "font:inherit;text-align:left;cursor:pointer;min-height:44px;touch-action:manipulation}",
@@ -28,6 +37,74 @@
     tab.id = "pm-tab";
     tab.hidden = true;
     document.body.appendChild(tab);
+    const controls = document.createElement("div");
+    controls.id = "pm-window";
+    controls.hidden = true;
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Окно приложения");
+    for (const [command, label, path] of [
+        ["minimize", "Свернуть", "M4 12H20"],
+        ["exit", "Выход из приложения", "M5 5L19 19M19 5L5 19"]
+    ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.innerHTML = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="' + path + '"/></svg>';
+        button.addEventListener("click", e => {
+            e.preventDefault();
+            e.stopPropagation();
+            location.href = "pmtools-holst://" + command;
+        });
+        controls.appendChild(button);
+    }
+    document.body.appendChild(controls);
+    const shifted = new Set();
+    function unshiftTools() {
+        for (const el of shifted) el.removeAttribute("data-pm-shift");
+        shifted.clear();
+    }
+    function placeWindow(boxes, visible, dark) {
+        controls.hidden = true;
+        if (!visible || innerWidth < 130 || innerHeight < 110) return;
+        const top = new Set();
+        for (const el of boxes) {
+            let group = el;
+            for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+                const b = node.getBoundingClientRect();
+                if (b.height && b.height <= 84 && b.top < 56 && b.left > innerWidth * .30)
+                    group = node;
+            }
+            const b = group.getBoundingClientRect();
+            if (b.width && b.bottom > 0 && b.top < 56 && b.height <= 84) top.add(group);
+        }
+        let leftEnd = 0, rightStart = innerWidth, rightEnd = 0;
+        for (const el of top) {
+            const b = el.getBoundingClientRect();
+            if (b.left > innerWidth * .50) {
+                shifted.add(el);
+                rightStart = Math.min(rightStart, b.left);
+                rightEnd = Math.max(rightEnd, b.right);
+            } else leftEnd = Math.max(leftEnd, b.right);
+        }
+        if (rightEnd > innerWidth-106 && rightStart-leftEnd >= 104 && CSS.supports("translate","-96px 0")) {
+            for (const el of shifted) el.setAttribute("data-pm-shift", "");
+        } else shifted.clear();
+        // In a narrow window put the pair immediately below the existing toolbar.
+        let y = 10;
+        const rightBoxes = [...boxes].map(el => el.getBoundingClientRect())
+            .filter(b => b.right > innerWidth-106 && b.width && b.height && b.bottom > 0 &&
+                !(b.width > innerWidth*.65 && b.height > innerHeight*.65)).sort((a,b) => a.top-b.top);
+        for (const b of rightBoxes) {
+            if (b.top >= y+52) break;
+            y = Math.max(y, Math.ceil(b.bottom)+8);
+        }
+        if (y+44 > innerHeight-8 || y > innerHeight*.45) { unshiftTools(); return; }
+        controls.style.top = y + "px";
+        controls.toggleAttribute("data-dark", dark);
+        controls.hidden = false;
+        boxes.add(controls);
+    }
     let folded = mode !== 0, queued = false;
     const panels = () => document.querySelector(".board-ui-panels-container");
     // Send geometry only. The native tab titles and links never enter the page.
@@ -40,6 +117,7 @@
     function report() {
         pending = 0;
         if (!port) return;
+        unshiftTools();
         const container = panels();
         const dialog = [...document.querySelectorAll('[role=menu], [role=dialog], [aria-modal=true], dialog[open], [data-radix-menu-content]')]
             .some(e => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
@@ -67,6 +145,7 @@
                 boxes.add(group);
             }
         }
+        placeWindow(boxes, !!board && !dialog && !folded, dark);
         if (resize) {
             for (const el of observed) if (!boxes.has(el)) { resize.unobserve(el); observed.delete(el); }
             for (const el of boxes) if (!observed.has(el)) { resize.observe(el); observed.add(el); }
