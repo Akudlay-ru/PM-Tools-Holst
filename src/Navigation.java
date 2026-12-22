@@ -86,14 +86,41 @@ final class Navigation {
     }
 
     static final class Login {
+        enum Step { OUTSIDE, CONFIRM, CONTINUE, BLOCK }
         private boolean signingIn;
         private String target;
+        // Exact HTTPS hosts approved for this sign-in only. Never save a redirect URL.
+        private final java.util.HashSet<String> approved = new java.util.HashSet<>();
+
+        static String secureHost(String link) {
+            if (route(link) != Route.BROWSER) return "";
+            URI uri = URI.create(link);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) ||
+                    (uri.getPort() != -1 && uri.getPort() != 443)) return "";
+            return uri.getHost().toLowerCase(Locale.ROOT);
+        }
+
+        Step step(String link) {
+            if (!signingIn || route(link) == Route.HOLST) return Step.OUTSIDE;
+            String host = secureHost(link);
+            if (host.isEmpty()) return Step.BLOCK;
+            if (yandexPage(link) || approved.contains(host)) return Step.CONTINUE;
+            if (identityProvider(link) || host.equals("accounts.google.com") ||
+                    host.endsWith(".accounts.google.com")) return Step.OUTSIDE;
+            return Step.CONFIRM;
+        }
+
+        boolean approve(String link) {
+            if (step(link) != Step.CONFIRM) return false;
+            return approved.add(secureHost(link));
+        }
         boolean active() { return signingIn; }
         void begin(String opened) {
+            approved.clear();
             signingIn = true;
             target = incoming(opened, false);
         }
-        void reset() { signingIn = false; target = null; }
+        void reset() { signingIn = false; target = null; approved.clear(); }
         // Never replay the callback. Let Holst finish before opening a pending board once.
         String landed(String location) {
             if (!signingIn || route(location) != Route.HOLST) return "";

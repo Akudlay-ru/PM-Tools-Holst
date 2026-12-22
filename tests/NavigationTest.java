@@ -97,6 +97,36 @@ public class NavigationTest {
         flow.begin(link);
         flow.reset();
         expect(flow.landed(HOME).isEmpty());
+        String idp = "https://login.example.org/sso";
+        String passport = "https://passport.yandex.ru/auth";
+        expect(flow.step(idp) == Login.Step.OUTSIDE && !flow.approve(idp));
+        flow.begin(link);
+        expect(flow.step(authorize) == Login.Step.CONTINUE);
+        expect(flow.step(passport) == Login.Step.CONTINUE);
+        expect(flow.step(idp) == Login.Step.CONFIRM);
+        expect(flow.step(idp) == Login.Step.CONFIRM && flow.active());
+        expect(flow.approve(idp));
+        expect(flow.step("https://LOGIN.example.org/second") == Login.Step.CONTINUE);
+        expect(flow.step("https://login.example.org.evil.test/") == Login.Step.CONFIRM);
+        expect(flow.step("https://other.example.org/") == Login.Step.CONFIRM);
+        for (String invalid : new String[]{"http://login.example.org/", "https://login.example.org:8080/",
+                "https://login.example.org@evil.test/", "javascript:alert(1)", null})
+            expect(flow.step(invalid) == Login.Step.BLOCK && !flow.approve(invalid));
+        expect(flow.step("https://accounts.google.com/login") == Login.Step.OUTSIDE);
+        expect(flow.landed(idp).isEmpty() && flow.active());
+        expect(flow.step(passport) == Login.Step.CONTINUE);
+        expect(flow.landed(passport).isEmpty() && flow.active());
+        expect(flow.step(HOME+"social-auth/yandex-oauth2") == Login.Step.OUTSIDE);
+        expect(flow.landed(HOME+"social-auth/yandex-oauth2").isEmpty() && flow.active());
+        expect(flow.landed(space).equals(link) && !flow.active());
+        expect(flow.step(idp) == Login.Step.OUTSIDE);
+        flow.begin(HOME);
+        expect(flow.step(idp) == Login.Step.CONFIRM);
+        expect(flow.approve(idp) && flow.landed(space).isEmpty() && !flow.active());
+        flow.begin(link);
+        expect(flow.approve(idp));
+        flow.reset();
+        expect(flow.step(idp) == Login.Step.OUTSIDE);
         System.out.println("Passed " + checks + " navigation checks");
     }
 }

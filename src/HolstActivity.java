@@ -501,7 +501,7 @@ public final class HolstActivity extends TabletUi {
     private void about() {
         mode = Mode.ABOUT;
         panel("О программе", this::settings);
-        add(sheet, label("Холст для планшета  1.4.0", 21, INK, true), 16);
+        add(sheet, label("Холст для планшета  1.4.1", 21, INK, true), 16);
         add(sheet, label("В приложении можно показывать доски на встречах, быстро переключаться между ними и смотреть сохранённые фрагменты без интернета.", 16, MUTED, false), 12);
         add(sheet, label("Независимый проект Андрея Кудлая. Название и значок Holst принадлежат правообладателю. Лицензия MIT распространяется на код приложения.", 15, MUTED, false), 12);
         add(sheet, button("Проект на GitHub", SOFT, BLUE, () -> BrowserLinks.open(this, PROJECT)), 14);
@@ -798,9 +798,13 @@ public final class HolstActivity extends TabletUi {
     }
 
     private void loginBar(String url) {
-        boolean visible = login.active() && Navigation.yandexPage(url);
+        String host = Navigation.Login.secureHost(url);
+        boolean visible = login.active() && !host.isEmpty();
         provider.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (visible) provider.setText("Яндекс ID   ·   " + Uri.parse(url).getHost() + "     ×  Отмена");
+        if (visible) {
+            String title = Navigation.yandexPage(url) ? "Яндекс ID" : "Вход";
+            provider.setText(title + "   ·   " + host + "     ×  Отмена");
+        }
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)stage.getLayoutParams();
         int top = visible ? dp(52) : 0;
         if (lp.topMargin != top) {
@@ -827,6 +831,21 @@ public final class HolstActivity extends TabletUi {
         page.clearHistory();
         if (!pending.isEmpty()) page.loadUrl(pending);
         else rememberBoard(url);
+    }
+
+    private void confirmSignInHost(WebView source, String link) {
+        String host = Navigation.Login.secureHost(link);
+        if (host.isEmpty() || !resumed || mode != Mode.BOARD || isFinishing()) return;
+        hideKeyboard();
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Продолжить вход в Холсте?")
+            .setMessage("Следующая страница входа откроется в этом же окне. Продолжайте, только если узнаёте адрес вашей организации.\n\n" + host)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Продолжить", (dialog, button) -> {
+                if (source != web || failed || !resumed || isFinishing() || isDestroyed()
+                        || mode != Mode.BOARD || !login.approve(link)) return;
+                source.loadUrl(link);
+            }).show();
     }
 
     private boolean route(WebView source, WebResourceRequest request, boolean popup) {
@@ -866,9 +885,24 @@ public final class HolstActivity extends TabletUi {
                 visitedProvider = false;
                 screen.detach();
             }
-            if (login.active()) {
-                if (popup) source.loadUrl(link);
-                return popup;
+        }
+        // A managed Yandex account may delegate authentication to an employer.
+        // Keep the entire chain in this WebView, including the return to Yandex.
+        if (login.active()) {
+            switch (login.step(link)) {
+                case CONTINUE:
+                    if (popup) source.loadUrl(link);
+                    return popup;
+                case CONFIRM:
+                    if (visitedProvider && "GET".equalsIgnoreCase(request.getMethod()))
+                        confirmSignInHost(source, link);
+                    else notice("Не удалось продолжить вход. Вернитесь к форме Яндекса.");
+                    return true;
+                case BLOCK:
+                    notice("Для входа нужен защищённый адрес HTTPS.");
+                    return true;
+                default:
+                    break;
             }
         }
         if (destination == Navigation.Route.BROWSER && resumed && mode == Mode.BOARD) {
